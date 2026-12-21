@@ -1,0 +1,40 @@
+/* the legal pages: plain, readable, light and dark */
+:root { color-scheme: light dark; --bg: #f6f7f9; --text: #0f172a; --muted: #5b6474; --accent: #2563eb; --line: #e2e6ec; --card: #fff; --chip: #eef1f5; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0b0f17; --text: #e8ecf2; --muted: #9aa5b5; --accent: #5b9dff; --line: #273142; --card: #121826; --chip: #1c2433; } }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom)); }
+nav { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 18px; font-size: 14px; }
+nav .back { font-weight: 600; margin-right: auto; }
+a { color: var(--accent); }
+h1 { font-size: 26px; line-height: 1.2; margin: 8px 0 4px; }
+h2 { font-size: 18px; margin: 26px 0 6px; }
+p, li { color: var(--text); }
+.muted { color: var(--muted); font-size: 14px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 24px; }
+.ph { background: #fde68a; color: #111; padding: 0 4px; border-radius: 4px; }
+.langs { font-size: 14px; margin: 0 0 4px; color: var(--muted); }
+article { scroll-margin-top: 16px; }
+h3 { font-size: 16px; margin: 20px 0 8px; }
+
+/* licences: collapsible entries with badges */
+.terms { list-style: none; padding: 0; display: grid; gap: 2px; margin: 8px 0 4px; }
+.terms li { position: relative; padding-left: 26px; }
+.terms li::before { position: absolute; left: 0; top: 0; width: 18px; text-align: center; font-weight: 700; }
+.terms .yes::before { content: "\2713"; color: #16a34a; }
+.terms .no::before { content: "\2715"; color: #dc2626; }
+details.lic { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+details.lic > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 36px 10px 12px; cursor: pointer; list-style: none; position: relative; }
+details.lic > summary::-webkit-details-marker { display: none; }
+details.lic > summary::after { content: ""; position: absolute; right: 14px; top: 50%; width: 7px; height: 7px; margin-top: -5px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
+details.lic[open] > summary::after { transform: rotate(-135deg); margin-top: -1px; }
+details.lic > summary b { margin-right: auto; }
+details.lic > :not(summary) { margin: 0 12px 10px; }
+details.lic > :not(summary) { font-size: 14px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge.lic-name { color: var(--accent); }
+.count { color: var(--muted); font-size: 13px; font-weight: 500; }
+.terms li { margin: 0; }
+details.lic > summary .used { flex-basis: 100%; order: 3; font-size: 12px; color: var(--muted); }
+ol, ul { padding-left: 1.25em; }
+.terms { padding-left: 0; }
+a.gh::before { content: ""; display: inline-block; width: 1em; height: 1em; margin-right: .35em; vertical-align: -.15em; background: currentColor; -webkit-mask: url("../icons/github.svg") center / contain no-repeat; mask: url("../icons/github.svg") center / contain no-repeat; }

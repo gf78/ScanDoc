@@ -1,0 +1,6 @@
+# Security contact for ScanDoc (RFC 9116). Renew "Expires" every year.
+Contact: mailto:scandoc@gf78.net
+Expires: 2027-12-19T23:00:00.000Z
+Preferred-Languages: de, en
+Canonical: https://scandoc.gf78.net/.well-known/security.txt
+Policy: https://github.com/gf78/ScanDoc/blob/main/SECURITY.md

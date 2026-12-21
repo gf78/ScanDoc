@@ -1,0 +1,197 @@
+# ScanDoc
+
+[Deutsch](README.de.md) · **App: [scandoc.gf78.net](https://scandoc.gf78.net)**
+
+Scan paper documents into clean PDFs with your phone, right in the browser
+(searchable with the optional text recognition). ScanDoc is an installable web app (PWA): no account, no
+server-side processing, no tracking, and it works offline.
+
+<p align="center">
+  <img src="public/screenshots/home.png" width="190" alt="Start">
+  <img src="public/screenshots/editor.png" width="190" alt="Checking the page edges">
+  <img src="public/screenshots/pages.png" width="190" alt="Pages with tools">
+  <img src="public/screenshots/pages-dark.png" width="190" alt="Pages, dark mode">
+</p>
+<p align="center">
+  <img src="public/screenshots/wide-pages.png" width="780" alt="Pages on a desktop screen">
+</p>
+
+## Privacy promise
+
+**No byte of a document leaves your device.** Photos, pages, recognised text
+and PDFs are processed only in the browser. The server delivers the app's
+own static files and nothing else; there are no analytics, cookies, external
+fonts, CDNs or third-party requests. This is enforced, not just promised:
+
+- Content Security Policy `connect-src 'self'`, `default-src 'none'`, Trusted
+  Types; the browser blocks any request to another origin.
+- Every script and style is pinned with Subresource Integrity (sha384); the
+  service worker verifies every cached file against the same hashes.
+- The end-to-end test (`tools/check.mjs`) fails if the app contacts any
+  origin but its own.
+
+## Features
+
+- Camera scanning with automatic page detection, torch control (automatic
+  when the picture is too dark, always off after a shot), or photos from
+  the gallery / drag & drop.
+- Auto shutter (off by default, switch right of the shutter): finds the
+  page about seven times a second and says what is missing (closer, further
+  away, flat above the page, turn until straight, hold still); once still, it focuses on the page
+  and takes it at the sharpest moment.
+- Corner editor with magnifier; straightening (perspective correction),
+  rotation, page order by drag (touch and mouse), delete with undo. No page
+  found: the whole photo is taken.
+- Dark pages (a blackboard) can be inverted.
+- Pages view: a tap (or the magnifier, F) opens a page full screen; there
+  swipe between pages, pinch / double tap (double click, Ctrl + wheel) to
+  zoom, at the page's true resolution (as in the PDF). Pages turn at once,
+  with no new straightening.
+- Automatic turning: a quick text check makes sideways or upside-down pages
+  upright, also with text recognition off.
+- Keyboard on a computer: ← → pages, Ctrl + ← → move a page, R / Shift+R
+  turn, Del delete, + − 0 zoom, Ctrl+S save, Enter take a page, Space take
+  a photo, Esc back.
+- Looks per page: colour, grey, black & white (1-bit CCITT G4, like office scanners: small files), photo.
+- A4 or US Letter; 300 dpi by default (200 / 150 dpi in the settings).
+  Photos are never enlarged: a page with less detail keeps its own
+  resolution (and a smaller file).
+- Optional OCR in German and English (Tesseract, WebAssembly with SIMD,
+  tessdata_fast models, on the device; on by default): an invisible text
+  layer makes the PDF searchable. Each page is read once; turning it or a
+  new look keeps the text.
+- PDF/A-2b; with OCR, one bookmark per page from its main heading and the
+  title from the first one; document properties (subject, keywords,
+  language, tool URL).
+- Share and save (Web Share API with the file); a clear finish that
+  deletes the draft.
+- View PDFs: a preview of the scan, and saved PDFs from the device (the
+  browser's viewer, or PDF.js where there is none, e.g. Android).
+- "Send to ScanDoc" (share target) for photos and PDFs on the phone, "Open
+  with ScanDoc" (file handlers) on a computer, once installed.
+- Offline, installable, updates itself when opened or brought to the front
+  (any change of a file is a new version).
+- German and English, light and dark, phone first; on desktop the right
+  half shows how to get ScanDoc onto the phone (QR code).
+
+## Run locally
+
+Needs Node.js 20+ (no dependencies, no build step).
+
+```sh
+node tools/serve.mjs          # http://127.0.0.1:8080/ (serves public/)
+node tools/serve.mjs 8443 --lan  # HTTPS in the local network, for a phone (self-signed)
+```
+
+The camera needs a secure context: `localhost`/`127.0.0.1` work; on a phone
+use HTTPS.
+
+## Test and release
+
+```sh
+node tools/check.mjs [--shots] # end-to-end in headless Chrome (server must run)
+node tools/release.mjs         # hashes, full test, fresh screenshots, hash check
+```
+
+`release.mjs` starts its own server, runs the whole flow offline (two test
+photos → OCR → PDF with text layer and bookmarks), checks small screens
+(320×568, 360×640) and that no foreign origin was contacted, and refreshes
+the screenshots used by the install dialog and the desktop strip.
+
+After changing any file the app ships, run `node tools/hash.mjs` (or
+`release.mjs`): it writes the SRI hashes into `index.html` and the file list
+with hashes into `sw.js`. A new hash list is a new version; installed apps
+pick it up the next time they are opened.
+
+## Update third-party files
+
+```sh
+node tools/update-vendor.mjs          # latest tesseract.js, core, deu/eng models, qrcode-generator, PDF.js
+node tools/update-vendor.mjs --qr-only
+```
+
+Packages come from the npm registry and are checked against its sha512
+integrity before anything is written to `public/vendor/`. Versions are recorded in
+`public/vendor/VERSIONS.json`; the licences page is generated from it. The app itself never contacts the registry.
+
+## Deploy
+
+Static files over HTTPS: only the contents of `public/`. The app works at
+the root of a domain and in a sub-path (`https://user.github.io/ScanDoc/`).
+
+- GitHub Pages: see below. This is how ScanDoc itself is published
+  (scandoc.gf78.net), and the privacy policy in `public/legal/` is written for it.
+- Your own server: set the security headers. Netlify / Cloudflare Pages read
+  `_headers` as is; for nginx see `docs/nginx.conf`, for Caddy
+  `docs/Caddyfile`. Then adapt the "Hosting" and "Recipients" sections of
+  the privacy policy.
+
+### GitHub Pages
+
+`.github/workflows/pages.yml` checks the hashes and publishes `public/` on
+every push to `main`. Once, in the repository: Settings → Pages → Source:
+"GitHub Actions". A custom domain goes in the same place.
+`cleanup.yml` then deletes the finished runs with their logs.
+
+Pages cannot set HTTP headers. The CSP is also in a `<meta>` tag of every
+page, and from the second visit on the service worker adds all headers
+itself; only the very first page load has no frame protection or
+permissions policy. `robots.txt`, `sitemap.xml` and `/.well-known/security.txt` only count
+at the root of a domain, so with a custom domain.
+
+### Caddy
+
+Caddy handles HTTPS by itself (certificate, redirect from http). It does
+not set the security headers and does not read `_headers`; the Caddyfile
+adds them.
+
+1. Copy the contents of `public/` to `/var/www/scandoc`.
+2. Put `docs/Caddyfile` in `/etc/caddy/Caddyfile` (or import it there) and
+   replace `scan.example.org` with your domain.
+3. `caddy validate --config /etc/caddy/Caddyfile`, then
+   `systemctl reload caddy`.
+4. Check: `curl -sI https://your.domain/` shows `Content-Security-Policy`
+   and `Strict-Transport-Security`.
+
+`public/.well-known/security.txt` names the security contact; renew its
+`Expires` date every year. Both server examples let `/.well-known/`
+through and block every other dot path.
+
+Caddy writes no access log unless you add a `log` directive. With one,
+keep logs as short as the privacy page says.
+
+The service worker repeats the headers for the files it serves. An update
+only downloads the files whose hash changed; the large OCR and PDF parts
+are kept from the last version.
+
+## Structure
+
+| Path | What |
+|---|---|
+| `public/` | the website, exactly as it goes on the server |
+| `public/index.html`, `app.css` | the page |
+| `public/js/app.js` | UI: screens, sheets, camera, export |
+| `public/js/scan.js` | page detection, straightening, filters, PDF writer |
+| `public/js/ocr.js` | text recognition and turn check (Tesseract worker) |
+| `public/js/store.js` | the open document in IndexedDB, settings |
+| `public/js/i18n.js`, `icons.js` | texts (de, en), icons |
+| `public/sw.js` | offline cache, updates, headers, share target |
+| `public/legal/` | imprint, privacy policy, terms, licences (de, en) |
+| `public/vendor/` | self-hosted third-party files |
+| `tools/` | dev server, tests, hashes, icons, vendor updates (not deployed) |
+| `docs/` | nginx and Caddy examples, notes (not deployed) |
+| `.github/` | GitHub Pages and cleanup workflows |
+
+## Contributing
+
+Pull requests are not accepted: the licence does not allow outside code
+in the project. Please report bugs and ideas as an issue, and security
+problems privately (see [SECURITY.md](SECURITY.md)).
+
+## Licence
+
+ScanDoc is source-available under the [PolyForm Strict License 1.0.0](LICENSE):
+free for personal and other noncommercial use, as it is; no changes, no
+redistribution, no commercial use. It comes without any warranty or
+liability. Third-party components in `public/vendor/` keep their own licences;
+see `public/LICENSES/THIRD_PARTY.md` and the licences page in the app.

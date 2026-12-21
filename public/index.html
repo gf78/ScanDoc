@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Same policy as the header in _headers, for hosts that cannot set headers. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types scandoc scandoc-legal default">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Free document scanner app for your phone: scan paper to searchable PDF with OCR – in the browser, offline, no account, nothing leaves your device. Dokumente scannen und als PDF speichern.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://scandoc.gf78.net/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ScanDoc">
+<meta property="og:title" content="ScanDoc – scan documents to PDF, privately">
+<meta property="og:description" content="Free document scanner in the browser: searchable PDFs with OCR, offline, no account. Nothing leaves your phone.">
+<meta property="og:url" content="https://scandoc.gf78.net/">
+<meta property="og:image" content="https://scandoc.gf78.net/og.png">
+<meta property="og:image:secure_url" content="https://scandoc.gf78.net/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ScanDoc on a phone: a scanned letter, ready as PDF">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="de_AT">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ScanDoc – scan documents to PDF, privately">
+<meta name="twitter:description" content="Free document scanner in the browser: searchable PDFs with OCR, offline, no account. Nothing leaves your phone.">
+<meta name="twitter:image" content="https://scandoc.gf78.net/og.png">
+<meta name="twitter:image:alt" content="ScanDoc on a phone: a scanned letter, ready as PDF">
+<meta name="application-name" content="ScanDoc">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ScanDoc","url":"https://scandoc.gf78.net/","description":"Scan documents with your phone camera and save them as searchable PDF (OCR), entirely in the browser: offline, no account, no upload.","applicationCategory":"BusinessApplication","operatingSystem":"Android, iOS, Windows, macOS, Linux (web browser)","browserRequirements":"Requires a current web browser with JavaScript","inLanguage":["en","de"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Edge detection and perspective correction","Searchable PDF with OCR (German, English)","Works offline as an installable PWA","No account, no upload, no tracking"],"screenshot":"https://scandoc.gf78.net/screenshots/pages.png","image":"https://scandoc.gf78.net/icons/icon-512.png","codeRepository":"https://github.com/gf78/ScanDoc"}</script>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ScanDoc">
+<title>ScanDoc – Document scanner to PDF, private and offline</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css" integrity="sha384-pWu9ytfKSoIY4/5ek0Oz2RgJwXF41GHYMUtZITV2jbxltVkyshkLzEeJlwjZXBBE" crossorigin="anonymous">
+<script src="js/i18n.js" integrity="sha384-PYve9urNEQ3chYpLTlkKoIoM/5CwBxH6BJl62DKyRtRQst/ufmH3Fw+G8zoO7RW5" crossorigin="anonymous" defer></script>
+<script src="js/icons.js" integrity="sha384-wcDerhevBzQnO0w/JOtkwS0HoEhM0UnuDd4hFksZ9rsJYMdE6Jns+vgs1qHpertz" crossorigin="anonymous" defer></script>
+<script src="js/scan.js" integrity="sha384-yUjM2JuYoVA+M+wCY+1z2yobJwVMsTQgIkRohVMXRoLng0ACaFkWZj3DApTtOYMM" crossorigin="anonymous" defer></script>
+<script src="vendor/tesseract/tesseract.min.js" integrity="sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM" crossorigin="anonymous" defer></script>
+<script src="js/ocr.js" integrity="sha384-D3Ap+CKpADsNCG7goyyxK4eXsDHG4PvKFTIpWrzvqwLAsy4AKivFLayw4cigmiIb" crossorigin="anonymous" defer></script>
+<script src="js/store.js" integrity="sha384-LhfghV8t+EnjdR4Ry2TZ3BSrWtSBQ9awb/dMEtemrsIx6qiNFSNrCDtpFTip8bWi" crossorigin="anonymous" defer></script>
+<script src="vendor/qrcode/qrcode.js" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" crossorigin="anonymous" defer></script>
+<script src="js/app.js" integrity="sha384-ht5iTxGtzvx+CTXzjc57SrzxCRy0tbqIv12vKOL6T4tFjO3AuO+5cI+5tgc89DwY" crossorigin="anonymous" defer></script>
+</head>
+<body>
+<div id="app"><div class="boot" aria-busy="true"></div></div>
+<noscript><p class="noscript">ScanDoc braucht JavaScript. Es läuft komplett auf deinem Gerät. / ScanDoc needs JavaScript. It runs entirely on your device.</p></noscript>
+</body>
+</html>

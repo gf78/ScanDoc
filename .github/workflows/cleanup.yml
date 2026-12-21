@@ -1,0 +1,26 @@
+# Once the Pages run has finished (success or not): deletes all finished
+# runs with their logs. Only this run stays, until the next one removes it.
+name: Cleanup
+
+on:
+  workflow_run:
+    workflows: [Pages]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete finished runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SELF: ${{ github.run_id }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/runs?status=completed" --jq '.workflow_runs[].id' |
+            grep -vx "$SELF" | while read -r id; do
+              gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null || true
+            done

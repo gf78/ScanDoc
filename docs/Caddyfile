@@ -1,0 +1,44 @@
+# ScanDoc on Caddy: the same headers as public/_headers (and sw.js).
+# Copy the contents of public/ to /var/www/scandoc (nothing else is needed).
+# Caddy gets the certificate and redirects http to https by itself; the
+# security headers below it does not set on its own.
+
+scan.example.org {
+	root * /var/www/scandoc
+	encode zstd gzip
+	file_server
+
+	# Caddy writes no access log unless a `log` directive is added: keep it
+	# that way, or keep logs short (see legal/privacy.html)
+
+	# no dot files, except /.well-known/security.txt
+	@hidden {
+		path /tools/* /docs/* /.*
+		not path /.well-known/*
+	}
+	respond @hidden 404
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Frame-Options "DENY"
+		# always revalidated (ETag): the service worker keeps the app on the
+		# device and checks it by hash
+		Cache-Control "no-cache"
+		-Server
+	}
+
+	# the page: strict CSP with Trusted Types
+	@page path / /index.html
+	header @page Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types scandoc scandoc-legal default"
+
+	# the legal pages: no scripts at all
+	header /legal/* Content-Security-Policy "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+	# the OCR worker loads its core with importScripts: no Trusted Types there
+	header /vendor/tesseract/* Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+}

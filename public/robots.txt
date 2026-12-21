@@ -1,0 +1,5 @@
+# The app and its legal pages may be found; the libraries need not be.
+User-agent: *
+Disallow: /vendor/
+
+Sitemap: https://scandoc.gf78.net/sitemap.xml

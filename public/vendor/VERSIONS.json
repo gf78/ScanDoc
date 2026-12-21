@@ -1,0 +1,27 @@
+{
+  "tesseract.js": {
+    "version": "7.0.0",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/naptha/tesseract.js"
+  },
+  "tesseract.js-core": {
+    "version": "7.0.0",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/naptha/tesseract.js-core"
+  },
+  "qrcode-generator": {
+    "version": "2.0.4",
+    "license": "MIT",
+    "homepage": "https://github.com/kazuhikoarase/qrcode-generator#readme"
+  },
+  "pdfjs-dist": {
+    "version": "6.5.438",
+    "license": "Apache-2.0",
+    "homepage": "https://mozilla.github.io/pdf.js/"
+  },
+  "tessdata_fast": {
+    "version": "4.1.0 (deu, eng)",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/tesseract-ocr/tessdata_fast"
+  }
+}
