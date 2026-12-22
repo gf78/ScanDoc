@@ -103,8 +103,8 @@ benutzt, kann damit hochladen.
   (Betreff, Stichwörter, Sprache, URL des Werkzeugs).
 - Teilen und Speichern (Web Share API mit der Datei), ein klarer Abschluss,
   der den Entwurf löscht. Danach können die Seiten auch als Bilder hinaus,
-  wie gescannt oder als Originalfotos (am Handy über das Teilen-Menü, am
-  Computer als ein ZIP).
+  wie gescannt oder als Originalfotos (als Download: am Handy je Seite eine
+  Datei, am Computer ein ZIP).
 - Dateinamen nach Muster (Einstellungen): `{YYYY} {MM} {DD} {hh} {mm}` und
   ein Zähler `{n}` (001, 002 …), der mit jedem PDF weiterzählt, das die App
   verlässt; Standard `ScanDoc_{YYYY}-{MM}-{DD}_{n}`.

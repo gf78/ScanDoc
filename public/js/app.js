@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.1.1";
+  const VERSION = "1.1.2";
   const Scan = () => window.Scan;
 
   // ------------------------------------------------------------ trusted types
@@ -495,27 +495,17 @@
     const b = await pageBlob(p);
     return b ? new File([b], base + (b.type === "image/png" ? ".png" : ".jpg"), { type: b.type }) : null;
   }
-  // pictures out of the app: on a phone through the share sheet (where
-  // "Save images" puts them in the gallery, one dialog for all), on a
-  // computer as one download (several in a ZIP)
-  async function giveFiles(files, zipName) {
+  // pictures saved (never the share sheet: only "Share" shares). A phone
+  // gets each picture as its own download (they show as pictures there); a
+  // computer one download, several in a ZIP
+  async function saveFiles(files, zipName) {
     files = files.filter(Boolean);
     if (!files.length) return;
-    let can = false;
-    try { can = PHONE && !!(navigator.canShare && navigator.canShare({ files })); } catch { /* */ }
-    if (can) {
-      const go = async () => { try { await navigator.share({ files }); return "ok"; } catch (e) { return e.name; } };
-      let res = await go();
-      // preparing took longer than the browser's tap allowance: one more tap
-      if (res === "NotAllowedError") {
-        if (!(await modal({ title: t("imagesReady"), body: h("p", { text: t("imagesN", { n: files.length }) }), buttons: [{ label: t("share"), icon: "shareSheet", kind: "primary", value: true }, { label: t("cancel"), value: false }] }))) return;
-        res = await go();
-      }
-      if (res !== "ok" && res !== "AbortError") toast(t("shareFailed"), "err", 6000);
+    if (files.length === 1 || PHONE) {
+      for (const [i, f] of files.entries()) { if (i) await new Promise((r) => setTimeout(r, 400)); download(f, f.name); }
       return;
     }
-    if (files.length === 1) download(files[0], files[0].name);
-    else download(await window.Zip(files.map((f) => ({ name: f.name, blob: f }))), zipName);
+    download(await window.Zip(files.map((f) => ({ name: f.name, blob: f }))), zipName);
   }
   // all pages as pictures (after the PDF left the app)
   async function pagesAsImages() {
@@ -529,7 +519,7 @@
         files.push(await pageFile(Doc.pages[i], i, v === "photo"));
       }
     } finally { busy(false); }
-    await giveFiles(files, docName() + ".zip");
+    await saveFiles(files, docName() + ".zip");
   }
   function urls(p) {
     for (const u of [p.view, p.thumb, p.full]) if (u) URL.revokeObjectURL(u);

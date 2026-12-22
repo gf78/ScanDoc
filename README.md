@@ -94,8 +94,8 @@ app on the unlocked device can upload with them.
   language, tool URL).
 - Share and save (Web Share API with the file); a clear finish that
   deletes the draft. Afterwards the pages can also go out as pictures, as
-  scanned or the original photos (on a phone through the share sheet, on a
-  computer as one ZIP).
+  scanned or the original photos (downloads: on a phone one per page, on a
+  computer one ZIP).
 - File names from a pattern (Settings): `{YYYY} {MM} {DD} {hh} {mm}` and a
   counter `{n}` (001, 002 …) that counts on with every PDF that leaves the
   app; default `ScanDoc_{YYYY}-{MM}-{DD}_{n}`.
