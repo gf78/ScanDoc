@@ -80,9 +80,10 @@ benutzt, kann damit hochladen.
 - Dunkle Seiten (eine Tafel) lassen sich invertieren.
 - Seitenansicht: Ein Tipp (oder die Lupe, F) öffnet eine Seite im
   Vollbild; dort zwischen Seiten wischen, mit zwei Fingern oder Doppeltipp
-  (Doppelklick, Strg + Mausrad) zoomen, mit zwei Fingern drehen (rastet auf
-  Vierteldrehungen ein) und die Seite als Bild sichern, in der echten
-  Auflösung der Seite (wie im PDF). Seiten drehen sich sofort, ohne neues Entzerren.
+  (Doppelklick, Strg + Mausrad) zoomen und die Seite als Bild herunterladen,
+  in der echten Auflösung der Seite (wie im PDF). Mit zwei Fingern dreht sich
+  eine Seite schon in der Seitenansicht (rastet auf Vierteldrehungen ein);
+  Spreizen öffnet das Vollbild. Seiten drehen sich sofort, ohne neues Entzerren.
 - Automatisches Drehen: Ein kurzer Textcheck stellt quer oder verkehrt
   fotografierte Seiten auf, auch bei ausgeschalteter Texterkennung.
 - Tastatur am Computer: ← → Seiten, Strg + ← → Seite verschieben,

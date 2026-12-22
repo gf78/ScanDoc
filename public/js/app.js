@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.1.1";
   const Scan = () => window.Scan;
 
   // ------------------------------------------------------------ trusted types
@@ -1689,16 +1689,17 @@
     strip.addEventListener("pointerup", drop);
     strip.addEventListener("pointercancel", drop);
     strip.addEventListener("contextmenu", (ev) => ev.preventDefault());
-    // The big page: swipe to the next or previous one; a tap (or two
-    // fingers) shows it full screen, and there it zooms (pinch, double tap,
-    // double click, Ctrl + wheel) and is dragged around
+    // The big page: swipe to the next or previous one; two fingers turn it
+    // (snaps to quarter turns); a tap, or spreading two fingers, shows it
+    // full screen, and there it zooms (pinch, double tap, double click,
+    // Ctrl + wheel), is dragged around and turns too
     const fullBtn = h("button", { class: "pgfullx", type: "button", title: t("close"), "aria-label": t("close"), onclick: () => unfull() }, icon("close"));
     const zoomBtn = h("button", { class: "pgzoom", type: "button", title: t("zoomPage"), "aria-label": t("zoomPage"), onclick: () => toFull() }, icon("zoomIn"));
     // full screen: the page as a picture (as it looks, every pixel)
     const picBtn = h("button", { class: "pgsave", type: "button", title: t("saveImage"), "aria-label": t("saveImage"), onclick: async (ev) => {
       ev.stopPropagation();
-      const p = cur();
-      if (p) giveFiles([await pageFile(p, Doc.cur, false)], "");
+      const p = cur(), f = p && await pageFile(p, Doc.cur, false);
+      if (f) download(f, f.name); // saved, also on a phone (not the share sheet)
     } }, icon("download"));
     // full screen: zoom by buttons too (a mouse has no pinch)
     const zbtn = (ic, label, fn) => h("button", { type: "button", title: label, "aria-label": label, onclick: (ev) => { ev.stopPropagation(); fn(); } }, icon(ic));
@@ -1754,10 +1755,10 @@
       pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY });
       try { mid.setPointerCapture(ev.pointerId); } catch { /* */ }
       if (pts.size === 2) {
-        if (!full) toFull();
         if (sw) { big.style.transform = ""; sw = null; }
         const c = centre();
-        pinch = { d: c.d, s: z.s, cx: c.x, cy: c.y, x: z.x, y: z.y, a: c.a, turn: false };
+        // page view: turning or spreading decides; full screen: zoom at once
+        pinch = { d: c.d, s: z.s, cx: c.x, cy: c.y, x: z.x, y: z.y, a: c.a, turn: false, page: !full, moved: 0 };
         pan = null;
       } else if (pts.size === 1) {
         if (zoomed()) pan = { id: ev.pointerId, x: ev.clientX - z.x, y: ev.clientY - z.y };
@@ -1773,8 +1774,17 @@
         // two fingers turning the page: it turns along (from 15°), and on
         // letting go it lands on the nearest quarter turn
         const da = ((c.a - pinch.a + 540) % 360) - 180;
+        pinch.moved = Math.max(pinch.moved, Math.abs(da), Math.abs(c.d - pinch.d) / 4);
         if (!pinch.turn && Math.abs(da) > 15) pinch.turn = true;
         z.r = pinch.turn ? da : 0;
+        if (pinch.page) {
+          if (pinch.turn) { zoomTo(1); return; } // only turning, no zoom
+          if (c.d / pinch.d < 1.15) return;
+          // spread: on into full screen, zooming from here
+          pinch.page = false;
+          toFull();
+          Object.assign(pinch, { d: c.d, cx: c.x, cy: c.y });
+        }
         const s = Math.max(1, Math.min(5, pinch.s * c.d / pinch.d)), k = s / pinch.s;
         const ox = pinch.cx - (r.left + r.width / 2), oy = pinch.cy - (r.top + r.height / 2);
         zoomTo(s, ox - (ox - pinch.x) * k + (c.x - pinch.cx), oy - (oy - pinch.y) * k + (c.y - pinch.cy));
@@ -1793,9 +1803,10 @@
       pts.delete(ev.pointerId);
       if (pinch) {
         if (pts.size < 2) {
-          const r = z.r, q = Math.abs(r) >= 45 ? Math.sign(r) : 0;
+          const r = z.r, q = Math.abs(r) >= 45 ? Math.sign(r) : 0, tapped = pinch.page && pinch.moved < 6;
           pinch = null; z.r = 0;
           if (q) { turn(q, r); return; }
+          if (tapped) { zoomTo(1); toFull(); return; } // a tap with two fingers
           if (r) zoomTo(z.s, z.x, z.y, true); // not far enough: back
         }
         if (!pts.size) zoomTo(z.s, z.x, z.y);

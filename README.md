@@ -70,10 +70,11 @@ app on the unlocked device can upload with them.
   rotation, page order by drag (touch and mouse), delete with undo. No page
   found: the whole photo is taken.
 - Dark pages (a blackboard) can be inverted.
-- Pages view: a tap (or the magnifier, F) opens a page full screen; there
+- Pages view: two fingers turn a page (snaps to quarter turns). A tap (or
+  the magnifier, F, or spreading two fingers) opens it full screen; there
   swipe between pages, pinch / double tap (double click, Ctrl + wheel) to
-  zoom, turn with two fingers (snaps to quarter turns), and save the page as
-  a picture, at its true resolution (as in the PDF). Pages turn at once,
+  zoom, and save the page as a picture, at its true resolution (as in the
+  PDF). Pages turn at once,
   with no new straightening.
 - Automatic turning: a quick text check makes sideways or upside-down pages
   upright, also with text recognition off.
