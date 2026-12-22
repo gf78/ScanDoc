@@ -48,11 +48,12 @@
     async load() {
       try {
         return await tx(["pages", "meta"], "readonly", (t) => {
-          const res = { name: null, pages: [], exported: false };
+          const res = { name: null, auto: null, pages: [], exported: false };
           const meta = t.objectStore("meta"), pages = t.objectStore("pages");
           req(meta.get("doc")).then((doc) => {
             if (!doc) return;
             res.name = doc.name || null;
+            res.auto = doc.auto || null;
             res.exported = !!doc.exported;
             req(pages.getAll()).then((all) => {
               const by = new Map(all.map((p) => [p.id, p]));
@@ -69,7 +70,7 @@
     async saveDoc(doc) {
       try {
         await tx(["pages", "meta"], "readwrite", (t) => {
-          t.objectStore("meta").put({ name: doc.name, order: doc.pages.map((p) => p.id), exported: !!doc.exported }, "doc");
+          t.objectStore("meta").put({ name: doc.name, auto: doc.auto || null, order: doc.pages.map((p) => p.id), exported: !!doc.exported }, "doc");
           // pages that are no longer in the document
           const keep = new Set(doc.pages.map((p) => p.id)), ps = t.objectStore("pages");
           req(ps.getAllKeys()).then((keys) => { for (const k of keys) if (!keep.has(k)) ps.delete(k); });

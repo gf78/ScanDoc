@@ -33,7 +33,7 @@ html = html.replace(/(<(?:script|link)\b[^>]*?(?:src|href)="([^"]+)"[^>]*?integr
 write("index.html", html);
 
 // 2. sw.js: every file the app needs offline, with its hash
-const files = ["index.html", "app.css", "manifest.webmanifest", "LICENSES/THIRD_PARTY.md",
+const files = ["index.html", "app.css", "manifest.webmanifest", "manifest.de.webmanifest", "LICENSES/THIRD_PARTY.md",
   ...walk("js"), ...walk("icons"), ...walk("legal"), ...walk("vendor/tesseract"), ...walk("vendor/qrcode"), ...walk("vendor/pdfjs")].map((p) => p.split(sep).join("/")).sort();
 const assets = {};
 for (const p of files) assets[p] = p === "index.html" ? sri(Buffer.from(html)) : sri(read(p));

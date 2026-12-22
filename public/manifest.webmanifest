@@ -4,7 +4,7 @@
     "productivity",
     "utilities"
   ],
-  "description": "Dokumente scannen und als PDF speichern – komplett auf dem Gerät, offline, ohne Konto.",
+  "description": "Scan documents and save them as PDF – entirely on your device, offline, no account.",
   "display": "standalone",
   "display_override": [
     "standalone"
@@ -36,35 +36,35 @@
     }
   ],
   "id": "./",
-  "lang": "de",
+  "lang": "en",
   "name": "ScanDoc",
   "orientation": "portrait",
   "scope": "./",
   "screenshots": [
     {
       "form_factor": "narrow",
-      "label": "Dokumente scannen – alles bleibt auf dem Gerät",
+      "label": "Scan documents – everything stays on your device",
       "sizes": "563x1218",
       "src": "screenshots/home.png",
       "type": "image/png"
     },
     {
       "form_factor": "narrow",
-      "label": "Ecken anpassen, Seite wird entzerrt",
+      "label": "Adjust the corners, the page is straightened",
       "sizes": "563x1218",
       "src": "screenshots/editor.png",
       "type": "image/png"
     },
     {
       "form_factor": "narrow",
-      "label": "Seiten ordnen und als PDF speichern oder teilen",
+      "label": "Sort pages and save or share them as PDF",
       "sizes": "563x1218",
       "src": "screenshots/pages.png",
       "type": "image/png"
     },
     {
       "form_factor": "wide",
-      "label": "Seiten ordnen und als PDF speichern oder teilen",
+      "label": "Sort pages and save or share them as PDF",
       "sizes": "1280x800",
       "src": "screenshots/wide-pages.png",
       "type": "image/png"
@@ -73,8 +73,8 @@
   "short_name": "ScanDoc",
   "shortcuts": [
     {
-      "name": "S/W-Dokument scannen",
-      "short_name": "S/W-Scan",
+      "name": "Scan a black and white document",
+      "short_name": "B/W scan",
       "url": "./?profile=bw",
       "icons": [
         {
@@ -90,8 +90,8 @@
       ]
     },
     {
-      "name": "Farbig scannen",
-      "short_name": "Farb-Scan",
+      "name": "Scan in colour",
+      "short_name": "Colour scan",
       "url": "./?profile=color",
       "icons": [
         {

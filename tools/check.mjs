@@ -3,7 +3,8 @@
 //   node tools/check.mjs [http://127.0.0.1:8080/] [--shots]
 // Checks: service worker and offline start, two pages from test photos,
 // text recognition, the PDF (pages, text layer), no request to any other
-// origin. --shots writes public/screenshots/*.png (563 × 1218).
+// origin. --shots writes public/screenshots/*.png (563 × 1218); --lang=de
+// runs it in German and writes public/screenshots/de/.
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +16,9 @@ const root = join(fileURLToPath(import.meta.url), "..", "..");
 const web = join(root, "public"); // what goes on the web server
 const BASE = process.argv.find((a) => /^https?:/.test(a)) || "http://127.0.0.1:8080/";
 const SHOTS = process.argv.includes("--shots");
+const LANG = ((process.argv.find((a) => a.startsWith("--lang=")) || "--lang=en").slice(7) === "de") ? "de" : "en";
+// what the app says, in the language of this run
+const SAYS = LANG === "de" ? { found: /erkannt/, searchable: /durchsuchbar/, not: /nicht/ } : { found: /found/, searchable: /searchable/, not: /not /i };
 const origin = new URL(BASE).origin;
 const CHROME = [process.env.CHROME, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => p && existsSync(p));
@@ -74,7 +78,7 @@ try {
     await js("document.querySelectorAll('.toast').forEach((t) => t.remove()), true"); // notes come and go: not in the pictures
     const { data } = await cmd("Page.captureScreenshot", { format: "png" });
     // app screenshots go to public/screenshots, test ones to shots/ (not published)
-    const out = name.startsWith("test/") ? join(root, "shots", name.slice(5)) : join(web, "screenshots", name);
+    const out = name.startsWith("test/") ? join(root, "shots", LANG, name.slice(5)) : join(web, "screenshots", LANG === "de" ? "de" : "", name);
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out + ".png", Buffer.from(data, "base64"));
     console.log("  screenshot " + name + ".png");
@@ -84,8 +88,8 @@ try {
   // no install card or question in the shots: the browser's offer is held back
   await cmd("Page.addScriptToEvaluateOnNewDocument", { source: "addEventListener('beforeinstallprompt', (e) => e.stopImmediatePropagation(), true);" });
   // 1. start, service worker, offline cache
-  await go(BASE + "?lang=de");
-  await js("localStorage.setItem('scandoc.lang', '\"de\"'); localStorage.setItem('scandoc.tipSettings', 'true'); localStorage.setItem('scandoc.ocr', 'true'); true");
+  await go(BASE + "?lang=" + LANG);
+  await js("localStorage.setItem('scandoc.lang', '\"" + LANG + "\"'); localStorage.setItem('scandoc.tipSettings', 'true'); localStorage.setItem('scandoc.ocr', 'true'); true");
   await until("navigator.serviceWorker.ready.then(() => true)", 60000, "service worker");
   await go(BASE);
   await until("!!navigator.serviceWorker.controller", 20000, "controlled by the service worker");
@@ -107,7 +111,7 @@ try {
   await feed(0);
   await until("!!document.querySelector('.editor .edh')", 20000, "corner editor");
   const hint = await js("document.querySelector('.editor .edhint').textContent");
-  if (!/erkannt/.test(hint)) fail("page not found in test photo 1: " + hint);
+  if (!SAYS.found.test(hint)) fail("page not found in test photo 1: " + hint);
   ok("page found: " + hint);
   await shot("editor");
   await js("document.querySelector('.editor .btn.primary.big').click(), true");
@@ -115,14 +119,14 @@ try {
   await feed(1);
   await until("!!document.querySelector('.editor .edh')", 20000, "corner editor 2");
   const hint2 = await js("document.querySelector('.editor .edhint').textContent");
-  if (!/erkannt/.test(hint2)) fail("page not found in test photo 2 (light desk): " + hint2);
+  if (!SAYS.found.test(hint2)) fail("page not found in test photo 2 (light desk): " + hint2);
   ok("page found on a light desk: " + hint2);
   await js("document.querySelector('.editor .btn.primary.big').click(), true");
   await until("document.querySelectorAll('.pages .thumb').length === 2", 30000, "two pages");
   ok("two pages");
   await until("!document.querySelector('.pdfinfo.busytext')", 180000, "text recognition (offline)");
   const info = await js("document.querySelector('.pdfinfo').textContent");
-  if (!/durchsuchbar/.test(info) || /nicht/.test(info)) fail("OCR: " + info);
+  if (!SAYS.searchable.test(info) || SAYS.not.test(info)) fail("OCR: " + info);
   ok("text recognised offline: " + info);
   await js("document.querySelector('.strip .thumb').click(), true");
   await shot("pages");

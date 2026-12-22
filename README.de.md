@@ -8,25 +8,28 @@ installierbare Web-App (PWA): kein Konto, keine Verarbeitung auf einem
 Server, kein Tracking, funktioniert offline.
 
 <p align="center">
-  <img src="public/screenshots/home.png" width="190" alt="Start">
-  <img src="public/screenshots/editor.png" width="190" alt="Seitenränder prüfen">
-  <img src="public/screenshots/pages.png" width="190" alt="Seiten mit Werkzeugen">
-  <img src="public/screenshots/pages-dark.png" width="190" alt="Seiten im dunklen Design">
+  <img src="public/screenshots/de/home.png" width="190" alt="Start">
+  <img src="public/screenshots/de/editor.png" width="190" alt="Seitenränder prüfen">
+  <img src="public/screenshots/de/pages.png" width="190" alt="Seiten mit Werkzeugen">
+  <img src="public/screenshots/de/pages-dark.png" width="190" alt="Seiten im dunklen Design">
 </p>
 <p align="center">
-  <img src="public/screenshots/wide-pages.png" width="780" alt="Seiten am Desktop">
+  <img src="public/screenshots/de/wide-pages.png" width="780" alt="Seiten am Desktop">
 </p>
 
 ## Datenschutz-Versprechen
 
-**Kein Byte eines Dokuments verlässt das Gerät.** Fotos, Seiten, erkannter
-Text und PDFs werden nur im Browser verarbeitet. Der Server liefert nur die
+**Kein Byte eines Dokuments verlässt das Gerät** – außer du richtest selbst
+ein Hochladen zu deinem eigenen Server ein (ab Werk aus, siehe unten). Fotos,
+Seiten, erkannter Text und PDFs werden nur im Browser verarbeitet. Der Server liefert nur die
 statischen Dateien der App aus. Es gibt keine Analyse, keine Cookies, keine
 externen Schriften, CDNs oder Anfragen an Dritte. Das wird technisch
 erzwungen, nicht nur versprochen:
 
-- Content Security Policy mit `connect-src 'self'`, `default-src 'none'` und
-  Trusted Types: Der Browser blockiert jede Anfrage an einen anderen Ursprung.
+- Content Security Policy mit `default-src 'none'` und Trusted Types;
+  `connect-src 'self' https:`, damit das optionale Hochladen deinen Server
+  erreicht. Die App selbst stellt keine solche Anfrage: Nichts wird von
+  einem anderen Ursprung geladen.
 - Jedes Skript und jedes Stylesheet ist per Subresource Integrity (sha384)
   festgelegt. Der Service Worker prüft jede Datei im Cache gegen dieselben
   Prüfwerte.
@@ -34,6 +37,33 @@ erzwungen, nicht nur versprochen:
   anderen Ursprung als den eigenen anfragt.
 - Die Seite lässt sich nicht in fremde Seiten einbetten (`frame-ancestors
   'none'`, `X-Frame-Options: DENY`).
+
+### Hochladen (optional)
+
+Einstellungen → Hochladen schickt das PDF (auf Wunsch auch die Originalfotos)
+an einen Server deiner Wahl, statt es zu speichern. Teilen bleibt, wie es
+ist. Es gibt keine Anbieter-Anbindungen, die gepflegt werden müssten; zwei
+allgemeine Wege decken sie ab:
+
+- **WebDAV** (Nextcloud, ownCloud, die meisten NAS und Hoster): Basis-URL,
+  Ordner mit `{YYYY} {MM} {DD}` (fehlende Ordner per MKCOL), PUT. Ein
+  vergebener Name wird als „Name (2).pdf“ behalten (`If-None-Match: *`) oder
+  ersetzt. Nextcloud: `https://cloud.example.com/remote.php/dav/files/BENUTZER/`
+  mit einem App-Passwort.
+- **HTTP**: POST / PUT / PATCH an eine beliebige URL (`{name}` und das Datum
+  dürfen darin stehen), mit der Datei als Body, als Multipart-Formular oder
+  als JSON aus einer editierbaren Vorlage (`{filename}`, `{content}` als
+  Base64, `{contentType}`, `{size}`, `{images}`, das Datum; ersetzt nach dem
+  Einlesen, Werte können sie nicht zerbrechen);
+  Header, Basic- oder Bearer-Anmeldung. Jedes 2xx gilt als Erfolg; ein
+  zweiter Versuch bei 429 / 5xx / Netzwerkfehler.
+
+Nur https-Adressen. Der Server muss den Ursprung der App erlauben (CORS).
+Einschalten verlangt eine Bestätigung, dass Dokumente damit das Gerät
+verlassen. Passwörter und Tokens liegen verschlüsselt (AES-GCM) mit einem
+nicht exportierbaren WebCrypto-Schlüssel in IndexedDB: Kopierter
+Browser-Speicher nützt nichts, wer aber die App am entsperrten Gerät
+benutzt, kann damit hochladen.
 
 ## Funktionen
 
@@ -50,8 +80,9 @@ erzwungen, nicht nur versprochen:
 - Dunkle Seiten (eine Tafel) lassen sich invertieren.
 - Seitenansicht: Ein Tipp (oder die Lupe, F) öffnet eine Seite im
   Vollbild; dort zwischen Seiten wischen, mit zwei Fingern oder Doppeltipp
-  (Doppelklick, Strg + Mausrad) zoomen, in der echten Auflösung der Seite
-  (wie im PDF). Seiten drehen sich sofort, ohne neues Entzerren.
+  (Doppelklick, Strg + Mausrad) zoomen, mit zwei Fingern drehen (rastet auf
+  Vierteldrehungen ein) und die Seite als Bild sichern, in der echten
+  Auflösung der Seite (wie im PDF). Seiten drehen sich sofort, ohne neues Entzerren.
 - Automatisches Drehen: Ein kurzer Textcheck stellt quer oder verkehrt
   fotografierte Seiten auf, auch bei ausgeschalteter Texterkennung.
 - Tastatur am Computer: ← → Seiten, Strg + ← → Seite verschieben,
@@ -70,15 +101,24 @@ erzwungen, nicht nur versprochen:
   Hauptüberschrift, der Titel aus der ersten. Dazu Dokumenteigenschaften
   (Betreff, Stichwörter, Sprache, URL des Werkzeugs).
 - Teilen und Speichern (Web Share API mit der Datei), ein klarer Abschluss,
-  der den Entwurf löscht.
+  der den Entwurf löscht. Danach können die Seiten auch als Bilder hinaus,
+  wie gescannt oder als Originalfotos (am Handy über das Teilen-Menü, am
+  Computer als ein ZIP).
+- Dateinamen nach Muster (Einstellungen): `{YYYY} {MM} {DD} {hh} {mm}` und
+  ein Zähler `{n}` (001, 002 …), der mit jedem PDF weiterzählt, das die App
+  verlässt; Standard `ScanDoc_{YYYY}-{MM}-{DD}_{n}`.
 - PDFs ansehen: Vorschau des Scans und gespeicherte PDFs vom Gerät (im
   Viewer des Browsers oder mit PDF.js, wo es keinen gibt, z. B. Android).
 - „Senden an ScanDoc“ (Share Target) für Fotos und PDFs am Handy, „Öffnen mit
   ScanDoc“ (File Handler) am Computer, jeweils in der installierten App.
 - Offline, installierbar, aktualisiert sich beim Öffnen oder Zurückholen
   selbst (jede geänderte Datei ist eine neue Version).
-- Deutsch und Englisch, hell und dunkel, fürs Handy gemacht. Am Computer
-  zeigt die rechte Bildschirmhälfte, wie ScanDoc aufs Handy kommt (QR-Code).
+- Englisch und Deutsch (Deutsch, wenn Gerät oder Einstellung es sagen;
+  gewählt, bevor die Seite gezeichnet wird; Manifest je Sprache), hell und
+  dunkel, fürs Handy gemacht. Am Computer
+  zeigt die rechte Bildschirmhälfte, wie ScanDoc aufs Handy kommt (QR-Code),
+  darunter eine Übersicht der Funktionen; jedes Panel lässt sich schließen
+  und hinterlässt eine Lasche am Rand.
 
 ## Lokal starten
 
@@ -95,7 +135,7 @@ funktionieren, am Handy braucht es HTTPS.
 ## Testen und veröffentlichen
 
 ```sh
-node tools/check.mjs [--shots]   # End-to-End in Headless Chrome (Server muss laufen)
+node tools/check.mjs [--shots] [--lang=de]   # End-to-End in Headless Chrome (Server muss laufen)
 node tools/release.mjs           # Prüfwerte, kompletter Test, neue Screenshots, Prüfwert-Kontrolle
 ```
 
@@ -103,7 +143,9 @@ node tools/release.mjs           # Prüfwerte, kompletter Test, neue Screenshots
 offline (zwei Testfotos → Texterkennung → PDF mit Textebene und
 Lesezeichen). Es prüft kleine Bildschirme (320×568, 360×640), dass kein
 fremder Ursprung kontaktiert wurde, und erneuert die Screenshots für den
-Installationsdialog und den Desktop-Streifen.
+Installationsdialog und den Desktop-Streifen, auf Englisch
+(`public/screenshots/`) und Deutsch (`public/screenshots/de/`), dazu das
+Link-Vorschaubild `public/og.png` (`tools/og.mjs`).
 
 Nach jeder Änderung an einer ausgelieferten Datei `node tools/hash.mjs`
 (oder `release.mjs`) ausführen. Das schreibt die SRI-Prüfwerte in
@@ -187,6 +229,8 @@ erhalten.
 | `public/js/scan.js` | Seitenerkennung, Entzerren, Filter, PDF-Erzeugung |
 | `public/js/ocr.js` | Texterkennung und Drehprüfung (Tesseract-Worker) |
 | `public/js/store.js` | das offene Dokument in IndexedDB, Einstellungen |
+| `public/js/upload.js` | optionales Hochladen: WebDAV, HTTP, sein Einstellungs-Sheet |
+| `public/js/lang.js`, `zip.js` | Sprache vor dem ersten Zeichnen; ZIP der Bilder |
 | `public/js/i18n.js`, `icons.js` | Texte (de, en), Icons |
 | `public/sw.js` | Offline-Cache, Updates, Header, Share Target |
 | `public/legal/` | Impressum, Datenschutz, Nutzungsbedingungen, Lizenzen (de, en) |

@@ -325,6 +325,9 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 .screen.pages.focus .pgcount { bottom: calc(12px + var(--safe-b)); background: rgba(0,0,0,.55); color: #fff; }
 .screen.pages.focus .pgfullx { display: grid; place-items: center; position: absolute; top: calc(10px + var(--safe-t)); right: 10px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; z-index: 2; }
 .screen.pages.focus .pgfullx svg { width: 22px; height: 22px; }
+.pgsave { display: none; }
+.screen.pages.focus .pgsave { display: grid; place-items: center; position: absolute; top: calc(10px + var(--safe-t)); right: 64px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; z-index: 2; }
+.screen.pages.focus .pgsave svg { width: 22px; height: 22px; }
 .pgmid.zoomed .pgcount { opacity: 0; }
 .pgbig {
   position: absolute; inset: 8px 20px 34px; margin: auto; max-width: calc(100% - 40px); max-height: calc(100% - 42px);
@@ -492,6 +495,11 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 .setsection:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
 .setsection .ico svg { width: 18px; height: 18px; }
 .setgroup { display: grid; gap: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 99px; background: var(--surface); color: var(--accent); font-size: 13px; font-weight: 600; }
+.chip.plain { border-color: transparent; background: none; color: var(--text-2); }
+.chip:active { background: var(--accent-soft); }
+.namenext { font-weight: 600; color: var(--text); word-break: break-all; }
 .setlabel { font-size: 13px; font-weight: 600; color: var(--text-2); }
 .setrow { display: flex; align-items: center; gap: 12px; }
 .settext { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -533,7 +541,7 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 }
 
 /* ---------- desktop: the right half, the app in a phone and the way to it */
-.promo, .promotab, .ghtop { display: none; }
+.promo, .promotabs, .ghtop { display: none; }
 .topend { display: flex; align-items: center; gap: 2px; }
 .ghtop { color: var(--text-2); }
 .ghtop:hover { color: var(--text); }
@@ -556,14 +564,23 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
   .promobtns .btn { min-height: 38px; padding: 0 12px; font-size: 13px; }
   .promobtns svg { width: 18px; height: 18px; }
   .promobtns a.btn { text-decoration: none; color: var(--text); }
+  .home.withtabs .promo { right: 58px; width: calc(var(--pw) - 78px); }
+  .promotabs { position: fixed; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; z-index: 3; }
   .promotab {
-    position: fixed; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
     padding: 14px 8px; border: 1px solid var(--border); border-right: 0; border-radius: 14px 0 0 14px; background: var(--surface); color: var(--accent);
     box-shadow: var(--shadow); font-size: 13px; font-weight: 600; transition: padding .15s;
   }
-  .promotab span { writing-mode: vertical-rl; transform: rotate(180deg); }
+  .promotab > span:not(.ico) { writing-mode: vertical-rl; transform: rotate(180deg); }
+  .promotab > .ico { display: grid; }
   .promotab:hover { padding-right: 12px; }
   .promoclose { position: absolute; top: 8px; right: 8px; color: var(--text-2); }
+  .featlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(14px, 2.4vh, 24px) clamp(18px, 2vw, 32px); max-width: 640px; min-height: 0; overflow: auto; }
+  .featlist li { display: flex; align-items: flex-start; gap: 12px; }
+  .featlist b { display: block; font-size: 15px; margin-bottom: 2px; }
+  .featlist .muted { font-size: 13px; line-height: 1.45; }
+  .featic { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+  .featic svg { width: 20px; height: 20px; }
   .promo h2 { margin: 0; font-size: clamp(32px, 3.4vw, 48px); line-height: 1.1; letter-spacing: -.025em; text-wrap: balance; }
   .promo p { margin: 0; max-width: 46ch; font-size: 15px; line-height: 1.55; text-wrap: pretty; }
   .phone {
@@ -632,3 +649,24 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 .pgzoomctl button:hover { background: rgba(255,255,255,.15); }
 .pgzoomctl svg { width: 20px; height: 20px; }
 .legaldoc a.gh::before { content: ""; display: inline-block; width: 1em; height: 1em; margin-right: .35em; vertical-align: -.15em; background: currentColor; -webkit-mask: url("icons/github.svg") center / contain no-repeat; mask: url("icons/github.svg") center / contain no-repeat; }
+
+/* upload setup (upload.js): one field under the other, full width */
+.setlink { width: 100%; min-height: 56px; padding: 6px 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.setlink > .ico { display: grid; color: var(--text-2); transform: rotate(-90deg); flex: none; }
+.setlink > .ico svg { width: 20px; height: 20px; }
+.upsheet, .upform { display: grid; gap: 14px; }
+.upsheet > p { margin: 0; }
+.upform[hidden], .upsheet [hidden] { display: none; }
+.upfield { display: grid; gap: 6px; }
+.upfield small { font-size: 12px; }
+.uppass { display: flex; align-items: center; gap: 6px; }
+.input.area { height: auto; min-height: 84px; padding: 10px 14px; font: 14px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
+.upmore { display: grid; gap: 14px; }
+.upmore summary { min-height: 40px; display: flex; align-items: center; color: var(--accent); font-weight: 600; cursor: pointer; }
+.upcheck { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: 12px; background: var(--surface-2); font-size: 14px; line-height: 1.45; cursor: pointer; }
+.upcheck input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--accent); }
+.uptest { margin: 0; font-size: 14px; }
+.uptest.err { color: var(--danger); }
+.upsheet > .btn { justify-self: start; }
+.upwhere { margin-top: -4px; font-size: 13px; word-break: break-all; }
+.input.area.tpl { min-height: 150px; font-size: 13px; white-space: pre; overflow-x: auto; }

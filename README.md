@@ -18,17 +18,44 @@ server-side processing, no tracking, and it works offline.
 
 ## Privacy promise
 
-**No byte of a document leaves your device.** Photos, pages, recognised text
-and PDFs are processed only in the browser. The server delivers the app's
+**No byte of a document leaves your device** – unless you set up an upload
+to your own server yourself (off by default, see below). Photos, pages,
+recognised text and PDFs are processed only in the browser. The server delivers the app's
 own static files and nothing else; there are no analytics, cookies, external
 fonts, CDNs or third-party requests. This is enforced, not just promised:
 
-- Content Security Policy `connect-src 'self'`, `default-src 'none'`, Trusted
-  Types; the browser blocks any request to another origin.
+- Content Security Policy `default-src 'none'`, Trusted Types; `connect-src
+  'self' https:` so the optional upload can reach your server. The app
+  itself makes no such request: nothing is loaded from another origin.
 - Every script and style is pinned with Subresource Integrity (sha384); the
   service worker verifies every cached file against the same hashes.
 - The end-to-end test (`tools/check.mjs`) fails if the app contacts any
   origin but its own.
+
+### Upload (optional)
+
+Settings → Upload sends the PDF (optionally the original photos too) to a
+server you choose, instead of saving it. Sharing stays as it is. There are
+no provider integrations to keep up; two generic ways cover them:
+
+- **WebDAV** (Nextcloud, ownCloud, most NAS and hosting): base URL, folder
+  with `{YYYY} {MM} {DD}` (missing folders are made with MKCOL), PUT. A taken
+  name is kept as "name (2).pdf" (`If-None-Match: *`), or replaced.
+  Nextcloud: `https://cloud.example.com/remote.php/dav/files/USER/` with an
+  app password.
+- **HTTP**: POST / PUT / PATCH to any URL (`{name}` and the date may be part
+  of it), with the file as body, as multipart form, or as JSON
+  from an editable template (`{filename}`, `{content}` as base64,
+  `{contentType}`, `{size}`, `{images}`, the date; filled in after parsing, so
+  values cannot break it); headers,
+  Basic or Bearer auth. Any 2xx is success; one retry on 429 / 5xx / network
+  errors.
+
+Only https URLs. The server must allow the app's origin (CORS). Switching it
+on asks for a confirmation that documents then leave the device. Passwords
+and tokens are stored encrypted (AES-GCM) with a non-extractable WebCrypto
+key in IndexedDB: copied browser storage is of no use, but anyone using the
+app on the unlocked device can upload with them.
 
 ## Features
 
@@ -45,7 +72,8 @@ fonts, CDNs or third-party requests. This is enforced, not just promised:
 - Dark pages (a blackboard) can be inverted.
 - Pages view: a tap (or the magnifier, F) opens a page full screen; there
   swipe between pages, pinch / double tap (double click, Ctrl + wheel) to
-  zoom, at the page's true resolution (as in the PDF). Pages turn at once,
+  zoom, turn with two fingers (snaps to quarter turns), and save the page as
+  a picture, at its true resolution (as in the PDF). Pages turn at once,
   with no new straightening.
 - Automatic turning: a quick text check makes sideways or upside-down pages
   upright, also with text recognition off.
@@ -64,15 +92,23 @@ fonts, CDNs or third-party requests. This is enforced, not just promised:
   title from the first one; document properties (subject, keywords,
   language, tool URL).
 - Share and save (Web Share API with the file); a clear finish that
-  deletes the draft.
+  deletes the draft. Afterwards the pages can also go out as pictures, as
+  scanned or the original photos (on a phone through the share sheet, on a
+  computer as one ZIP).
+- File names from a pattern (Settings): `{YYYY} {MM} {DD} {hh} {mm}` and a
+  counter `{n}` (001, 002 …) that counts on with every PDF that leaves the
+  app; default `ScanDoc_{YYYY}-{MM}-{DD}_{n}`.
 - View PDFs: a preview of the scan, and saved PDFs from the device (the
   browser's viewer, or PDF.js where there is none, e.g. Android).
 - "Send to ScanDoc" (share target) for photos and PDFs on the phone, "Open
   with ScanDoc" (file handlers) on a computer, once installed.
 - Offline, installable, updates itself when opened or brought to the front
   (any change of a file is a new version).
-- German and English, light and dark, phone first; on desktop the right
-  half shows how to get ScanDoc onto the phone (QR code).
+- English and German (German when the device or the setting says so, picked
+  before the page is drawn; manifest per language), light and dark, phone first; on desktop the right
+  half shows how to get ScanDoc onto the phone (QR code) and, below it, an
+  overview of the features; each panel can be closed and leaves a tab at the
+  edge.
 
 ## Run locally
 
@@ -89,14 +125,16 @@ use HTTPS.
 ## Test and release
 
 ```sh
-node tools/check.mjs [--shots] # end-to-end in headless Chrome (server must run)
+node tools/check.mjs [--shots] [--lang=de] # end-to-end in headless Chrome (server must run)
 node tools/release.mjs         # hashes, full test, fresh screenshots, hash check
 ```
 
 `release.mjs` starts its own server, runs the whole flow offline (two test
 photos → OCR → PDF with text layer and bookmarks), checks small screens
 (320×568, 360×640) and that no foreign origin was contacted, and refreshes
-the screenshots used by the install dialog and the desktop strip.
+the screenshots used by the install dialog and the desktop strip, in English
+(`public/screenshots/`) and German (`public/screenshots/de/`), and the link
+preview `public/og.png` (`tools/og.mjs`).
 
 After changing any file the app ships, run `node tools/hash.mjs` (or
 `release.mjs`): it writes the SRI hashes into `index.html` and the file list
@@ -174,6 +212,8 @@ are kept from the last version.
 | `public/js/scan.js` | page detection, straightening, filters, PDF writer |
 | `public/js/ocr.js` | text recognition and turn check (Tesseract worker) |
 | `public/js/store.js` | the open document in IndexedDB, settings |
+| `public/js/upload.js` | optional upload: WebDAV, HTTP, its settings sheet |
+| `public/js/lang.js`, `zip.js` | language before the first paint; ZIP of pictures |
 | `public/js/i18n.js`, `icons.js` | texts (de, en), icons |
 | `public/sw.js` | offline cache, updates, headers, share target |
 | `public/legal/` | imprint, privacy policy, terms, licences (de, en) |

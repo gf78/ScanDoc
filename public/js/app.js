@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const Scan = () => window.Scan;
 
   // ------------------------------------------------------------ trusted types
@@ -46,6 +46,7 @@
     look: Store.get("look", "color"), // the look of a new page
     quick: Store.get("quick", false), // phones: the app opens straight into the camera
     autoShot: Store.get("autoShot", false), // the camera takes the page by itself once it is found, fills the frame and is sharp
+    namePat: Store.get("namePat", "ScanDoc_{YYYY}-{MM}-{DD}_{n}"), // the file name: date, time and a counter
   };
   // a scan profile from a home-screen shortcut (?profile=bw|color): the look
   // of new pages while the app stays open
@@ -53,7 +54,7 @@
   const SHARED = new URLSearchParams(location.search).has("shared");
   const PHONE = matchMedia("(pointer: coarse)").matches; // a touch screen (phone, tablet)
   const newLook = () => (["bw", "gray", "color", "original"].includes(PROFILE) ? PROFILE : S.look);
-  const LANG = S.lang !== "auto" ? S.lang : /^de\b/i.test(navigator.language || "") || (navigator.languages || []).some((l) => /^de\b/i.test(l)) && !/^en\b/i.test(navigator.language || "") ? "de" : "en";
+  const LANG = window.SCANDOC_LANG || "en"; // chosen by lang.js before the page was drawn
   const T = window.I18N[LANG] || window.I18N.en;
   function t(k, v) {
     let s = T[k];
@@ -334,7 +335,10 @@
         sb.append(pill);
         const more = () => sb.classList.toggle("more", sb.scrollTop + sb.clientHeight < sb.scrollHeight - 4);
         sb.addEventListener("scroll", more, { passive: true });
-        new ResizeObserver(more).observe(sb);
+        // the box and what is in it: content that shrinks (a part hidden) counts too
+        const ro = new ResizeObserver(more);
+        ro.observe(sb);
+        if (sb.firstElementChild !== pill) ro.observe(sb.firstElementChild);
       }
       if (onOpen) onOpen({ box, setTitle: (x) => { if (head) head.textContent = x; box.setAttribute("aria-label", x); }, close: done });
       requestAnimationFrame(() => {
@@ -366,20 +370,30 @@
   // Doc.pages: { id, src (the photo), q (corners), rot, mode, dpi, out (the
   // finished page: scan.js encode() plus ocr), view, thumb (object URLs) }
   const Doc = { name: null, pages: [], cur: 0 };
-  // the date and a number counted per day (ScanDoc_2026-12-20_001); the
-  // number counts on once a PDF leaves the app
-  const DEF_NAME = /^ScanDoc_(\d{4}-\d\d-\d\d)_(\d{3,})$/;
-  const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-  const dayNo = (day) => { const s = Store.get("scanNo", null); return s && s.day === day ? s.n : 0; };
-  const defName = () => { const day = today(); return "ScanDoc_" + day + "_" + String(dayNo(day) + 1).padStart(3, "0"); };
+  // The name from the pattern in the settings: {YYYY} {MM} {DD} {hh} {mm}
+  // and a counter {n} (001, 002 …). The counter counts on once a PDF leaves
+  // the app, and starts again when the rest of the name changes (a new day).
+  // Doc.auto: { key, n } while the name is the pattern's (not renamed)
+  const NAME_DEF = "ScanDoc_{YYYY}-{MM}-{DD}_{n}";
+  const pad = (v, k = 2) => String(v).padStart(k, "0");
+  const fillName = (pat, d, n) => pat.replace(/\{(YYYY|MM|DD|hh|mm|n)\}/g, (m, k) => ({ YYYY: d.getFullYear(), MM: pad(d.getMonth() + 1), DD: pad(d.getDate()), hh: pad(d.getHours()), mm: pad(d.getMinutes()), n: n == null ? "#" : pad(n, 3) })[k]);
+  const cleanName = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim().slice(0, 120) || "ScanDoc";
+  const lastNo = (key) => { const s = Store.get("nameNo", null); return s && s.key === key ? s.n : 0; };
+  function defName() {
+    const d = new Date(), key = fillName(S.namePat, d), n = lastNo(key) + 1;
+    Doc.auto = { key, n };
+    return cleanName(fillName(S.namePat, d, n));
+  }
   const docName = () => Doc.name || (Doc.name = defName());
+  // the counter of 1.0 (per day, default name only)
+  { const old = Store.get("scanNo", null); if (old && !Store.get("nameNo", null)) Store.set("nameNo", { key: "ScanDoc_" + old.day + "_#", n: old.n }); }
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   let saveT = 0;
   const saveDoc = () => { Doc.exported = false; clearTimeout(saveT); saveT = setTimeout(() => Store.saveDoc(Doc), 200); };
   function clearDoc() {
     for (const p of Doc.pages) for (const u of [p.view, p.thumb, p.full]) if (u) URL.revokeObjectURL(u);
     clearTimeout(saveT); saveT = 0;
-    Doc.pages = []; Doc.cur = 0; Doc.name = null; Doc.exported = false;
+    Doc.pages = []; Doc.cur = 0; Doc.name = null; Doc.auto = null; Doc.exported = false;
     saidLow = false;
     Store.clear();
   }
@@ -441,12 +455,12 @@
     ocrStart(p);
     if (!S.ocr) p.turnP = turnCheck(p);
   }
-  // the page as it goes into the PDF, every pixel at the set resolution: for
-  // the full-screen view (the normal view is at most 2000 px)
-  async function sharpView(p) {
+  // the page as it goes into the PDF, every pixel at the set resolution
+  // (JPEG; black and white as PNG): for the full-screen view and to save
+  async function pageBlob(p, keep) {
     const o = p.out;
     if (!o || !o.bytes) return null;
-    if (p.full && p.fullFor === o) return p.full;
+    if (p.fullBlob && p.fullFor === o) return p.fullBlob;
     let blob;
     if (o.kind === "jpeg") blob = new Blob([o.bytes], { type: "image/jpeg" });
     else {
@@ -461,14 +475,65 @@
       c.width = c.height = 0;
     }
     if (p.out !== o || !blob) return null;
-    if (p.full) URL.revokeObjectURL(p.full);
+    if (keep) { // kept for the full-screen view (one copy, not for every page saved)
+      if (p.full) URL.revokeObjectURL(p.full);
+      p.full = null; p.fullBlob = blob; p.fullFor = o;
+    }
+    return blob;
+  }
+  async function sharpView(p) {
+    if (p.full && p.fullFor === p.out) return p.full;
+    const blob = await pageBlob(p, true);
+    if (!blob || p.fullFor !== p.out) return null;
     p.full = URL.createObjectURL(blob);
-    p.fullFor = o;
     return p.full;
+  }
+  // a page as a file: as scanned, or the photo it was made from
+  async function pageFile(p, i, photo) {
+    const base = docName() + "_" + pad(i + 1, 2);
+    if (photo) { const b = p.src, ext = ((b.type || "").split("/")[1] || "jpg").replace("jpeg", "jpg"); return new File([b], base + "." + ext, { type: b.type || "image/jpeg" }); }
+    const b = await pageBlob(p);
+    return b ? new File([b], base + (b.type === "image/png" ? ".png" : ".jpg"), { type: b.type }) : null;
+  }
+  // pictures out of the app: on a phone through the share sheet (where
+  // "Save images" puts them in the gallery, one dialog for all), on a
+  // computer as one download (several in a ZIP)
+  async function giveFiles(files, zipName) {
+    files = files.filter(Boolean);
+    if (!files.length) return;
+    let can = false;
+    try { can = PHONE && !!(navigator.canShare && navigator.canShare({ files })); } catch { /* */ }
+    if (can) {
+      const go = async () => { try { await navigator.share({ files }); return "ok"; } catch (e) { return e.name; } };
+      let res = await go();
+      // preparing took longer than the browser's tap allowance: one more tap
+      if (res === "NotAllowedError") {
+        if (!(await modal({ title: t("imagesReady"), body: h("p", { text: t("imagesN", { n: files.length }) }), buttons: [{ label: t("share"), icon: "shareSheet", kind: "primary", value: true }, { label: t("cancel"), value: false }] }))) return;
+        res = await go();
+      }
+      if (res !== "ok" && res !== "AbortError") toast(t("shareFailed"), "err", 6000);
+      return;
+    }
+    if (files.length === 1) download(files[0], files[0].name);
+    else download(await window.Zip(files.map((f) => ({ name: f.name, blob: f }))), zipName);
+  }
+  // all pages as pictures (after the PDF left the app)
+  async function pagesAsImages() {
+    const v = await modal({ title: t("pagesAsImages"), body: h("p", { text: t("imagesText") }), buttons: [
+      { label: t("imgScanned"), kind: "primary", value: "scan" }, { label: t("imgPhotos"), kind: "tonal", value: "photo" }, { label: t("cancel"), value: null }], stack: true });
+    if (!v) return;
+    const files = [];
+    try {
+      for (let i = 0; i < Doc.pages.length; i++) {
+        busy(true, t("imagesMaking"), { progress: i / Doc.pages.length });
+        files.push(await pageFile(Doc.pages[i], i, v === "photo"));
+      }
+    } finally { busy(false); }
+    await giveFiles(files, docName() + ".zip");
   }
   function urls(p) {
     for (const u of [p.view, p.thumb, p.full]) if (u) URL.revokeObjectURL(u);
-    p.full = p.fullFor = null;
+    p.full = p.fullFor = p.fullBlob = null;
     p.view = p.viewBlob ? URL.createObjectURL(p.viewBlob) : "";
     p.thumb = p.thumbBlob ? URL.createObjectURL(p.thumbBlob) : "";
   }
@@ -564,14 +629,14 @@
     busy(true, t("pdfMaking"));
     await nextFrame();
     const name = docName() + ".pdf";
-    const blob = await Scan().pdf(outs.map((o) => (S.ocr ? o : { ...o, ocr: null })), { title: docName(), named: !DEF_NAME.test(docName()), lang: LANG === "de" ? "de" : "en", url: appUrl(), version: VERSION });
+    const blob = await Scan().pdf(outs.map((o) => (S.ocr ? o : { ...o, ocr: null })), { title: docName(), named: !Doc.auto, lang: LANG === "de" ? "de" : "en", url: appUrl(), version: VERSION });
     busy(false);
     return { name, blob };
   }
-  // the running number counts on once a PDF leaves the app (not for a preview)
+  // the counter counts on once a PDF leaves the app (not for a preview)
   function counted(name) {
-    const no = name.match(/^ScanDoc_(\d{4}-\d\d-\d\d)_(\d{3,})\.pdf$/);
-    if (no && no[1] === today() && +no[2] > dayNo(no[1])) Store.set("scanNo", { day: no[1], n: +no[2] });
+    const a = Doc.auto;
+    if (a && name === Doc.name + ".pdf" && a.n > lastNo(a.key)) Store.set("nameNo", { key: a.key, n: a.n });
   }
   // A PDF on its own screen with a way back: in the browser's own viewer
   // where it has one (desktop browsers, Safari), else drawn by pdf.js
@@ -691,20 +756,52 @@
     if (res === "ok") { counted(r.name); done.add("shared"); await afterExport(r, "shared", done); }
     else if (res !== "AbortError") toast(t("shareFailed"), "err", 6000);
   }
+  // to the user's own server (Settings → Upload), instead of saving
+  async function uploadPdf(r, done = new Set()) {
+    if (!Doc.pages.length) return;
+    try { r = r || await makePdf(); } catch (e) { busy(false); toast(t("pdfFailed") + " " + (e.message || ""), "err", 6000); return; }
+    if (!r) return;
+    const pdf = new File([r.blob], r.name, { type: "application/pdf" });
+    let where;
+    try {
+      const photos = [];
+      if (Upload.photos()) for (let i = 0; i < Doc.pages.length; i++) photos.push(await pageFile(Doc.pages[i], i, true));
+      busy(true, t("uploading"), { progress: 0 });
+      where = await Upload.upload(t, pdf, photos, (x) => busy(true, t("uploading"), { progress: x }));
+    } catch (e) {
+      busy(false);
+      const v = await modal({ title: t("uploadFailed"), body: h("p", { text: e.message }), buttons: [
+        { label: t("retry"), kind: "primary", value: "again", icon: "refresh" }, { label: t("saveOnDevice"), kind: "tonal", value: "save", icon: "download" }, { label: t("cancel"), value: null }], stack: true });
+      if (v === "again") return uploadPdf(r, done);
+      if (v === "save") return savePdf(r, done);
+      return;
+    } finally { busy(false); }
+    counted(r.name);
+    done.add("uploaded");
+    await afterExport(r, "uploaded", done, where);
+  }
   const size = (b) => (b < 1048576 ? Math.max(1, Math.round(b / 1024)) + " KB" : (b / 1048576).toFixed(1).replace(".", LANG === "de" ? "," : ".") + " MB");
   // done: start a new document or keep this one
-  async function afterExport(r, how, done) {
+  async function afterExport(r, how, done, where) {
     Doc.exported = true; Store.saveDoc(Doc);
     const text = h("div", { class: "donebox" }, h("div", { class: "donecheck", html: ICONS.check }),
       h("p", { class: "donename", text: r.name }),
-      h("p", { class: "muted", text: t("pdfInfo", { n: Doc.pages.length, size: size(r.blob.size) }) + (S.ocr && Doc.pages.some((p) => p.out && p.out.ocr && p.out.ocr.lines.length) ? " · " + t("pdfSearchable") : "") }));
+      h("p", { class: "muted", text: t("pdfInfo", { n: Doc.pages.length, size: size(r.blob.size) }) + (S.ocr && Doc.pages.some((p) => p.out && p.out.ocr && p.out.ocr.lines.length) ? " · " + t("pdfSearchable") : "") }),
+      where ? h("p", { class: "muted upwhere", text: where }) : null);
+    const up = Upload.active();
     // done first; the other way out of the app; then, quietly: keep editing, or the same again
-    const v = await modal({ title: t(how === "shared" ? "doneShared" : "doneSaved"), body: text,
-      buttons: [{ label: t("done"), kind: "primary", value: "new", icon: "check" },
-        how === "shared" ? { label: t("save"), kind: "tonal", value: "save", icon: "download" } : { label: t("share"), kind: "tonal", value: "share", icon: "shareSheet" },
+    // with Upload on, it takes the place of saving (saving stays, quietly)
+    const second = how !== "shared" ? { label: t("share"), kind: "tonal", value: "share", icon: "shareSheet" }
+      : up ? { label: t("upload"), kind: "tonal", value: "upload", icon: "upload" } : { label: t("save"), kind: "tonal", value: "save", icon: "download" };
+    const v = await modal({ title: t(how === "shared" ? "doneShared" : how === "uploaded" ? "doneUploaded" : "doneSaved"), body: text,
+      buttons: [{ label: t("done"), kind: "primary", value: "new", icon: "check" }, second,
         { label: t("keepDoc"), value: "keep" },
-        how === "shared" ? { label: t("shareAgain"), value: "share" } : null], stack: true });
+        how === "shared" ? { label: t("shareAgain"), value: "share" } : null,
+        up && how !== "saved" ? { label: t("saveOnDevice"), value: "save" } : null,
+        { label: t("pagesAsImages"), value: "images" }], stack: true });
+    if (v === "images") { await pagesAsImages(); return afterExport(r, how, done, where); }
     if (v === "share") return sharePdf(r, done);
+    if (v === "upload") return uploadPdf(r, done);
     if (v === "save") return savePdf(r, done);
     if (v === "keep") return;
     clearDoc(); if (pagesView.close) pagesView.close(); home();
@@ -1433,7 +1530,8 @@
     function setLook(m) { const p = cur(); if (p && p.mode !== m) { p.mode = m; again(p, "pageLook"); } }
     // the sheet turns at once; the page is made again behind it (no wait)
     let spin = 0, spinTok = 0;
-    async function turn(dir) {
+    // from: where the page stands now (degrees, turned by two fingers)
+    async function turn(dir, from = 0) {
       const p = cur();
       if (!p) return;
       p.autoRot = true;
@@ -1448,7 +1546,7 @@
       // the turn: at every angle as large as fits, never past the edges
       const fit = (deg) => { const r = deg * Math.PI / 180, c = Math.abs(Math.cos(r)), n = Math.abs(Math.sin(r)); return Math.min(mw / (bw * c + bh * n), mh / (bw * n + bh * c)); };
       const S = (sp) => (Math.abs(sp) % 2 === 1 ? Math.min(mw / bh, mh / bw) : 1);
-      const a0 = (spin - dir) * 90, a1 = spin * 90, k0 = S(spin - dir) / fit(a0), k1 = s / fit(a1), frames = [];
+      const a0 = (spin - dir) * 90 + from, a1 = spin * 90, k0 = S(spin - dir) / fit(a0), k1 = s / fit(a1), frames = [];
       for (let i = 0; i <= 12; i++) { const u = i / 12, g = a0 + (a1 - a0) * u; frames.push({ transform: "rotate(" + g + "deg) scale(" + fit(g) * (k0 + (k1 - k0) * u) + ")" }); }
       for (const x of big.getAnimations()) x.cancel();
       big.style.transition = "none";
@@ -1476,11 +1574,11 @@
     async function delPage() {
       const p = cur();
       if (!p) return;
-      const at = Doc.cur, name = Doc.name, last = Doc.pages.length === 1;
+      const at = Doc.cur, name = Doc.name, auto = Doc.auto, last = Doc.pages.length === 1;
       Doc.pages.splice(at, 1);
       Doc.cur = Math.max(0, Math.min(Doc.cur, Doc.pages.length - 1));
       const back = () => {
-        if (last) { Doc.name = name; urls(p); Store.savePage(p); }
+        if (last) { Doc.name = name; Doc.auto = auto; urls(p); Store.savePage(p); }
         Doc.pages.splice(Math.min(at, Doc.pages.length), 0, p);
         Doc.cur = Doc.pages.indexOf(p);
         saveDoc();
@@ -1596,13 +1694,19 @@
     // double click, Ctrl + wheel) and is dragged around
     const fullBtn = h("button", { class: "pgfullx", type: "button", title: t("close"), "aria-label": t("close"), onclick: () => unfull() }, icon("close"));
     const zoomBtn = h("button", { class: "pgzoom", type: "button", title: t("zoomPage"), "aria-label": t("zoomPage"), onclick: () => toFull() }, icon("zoomIn"));
+    // full screen: the page as a picture (as it looks, every pixel)
+    const picBtn = h("button", { class: "pgsave", type: "button", title: t("saveImage"), "aria-label": t("saveImage"), onclick: async (ev) => {
+      ev.stopPropagation();
+      const p = cur();
+      if (p) giveFiles([await pageFile(p, Doc.cur, false)], "");
+    } }, icon("download"));
     // full screen: zoom by buttons too (a mouse has no pinch)
     const zbtn = (ic, label, fn) => h("button", { type: "button", title: label, "aria-label": label, onclick: (ev) => { ev.stopPropagation(); fn(); } }, icon(ic));
     const zoomCtl = h("div", { class: "pgzoomctl" },
       zbtn("zoomOut", t("zoomOut"), () => zoomAt(1 / 1.5, ...centerOf(), true)),
       zbtn("zoomFit", t("zoomFit"), () => unzoom()),
       zbtn("zoomIn", t("zoomIn"), () => zoomAt(1.5, ...centerOf(), true)));
-    const mid = h("div", { class: "pgmid" }, big, counter, zoomBtn, fullBtn, zoomCtl);
+    const mid = h("div", { class: "pgmid" }, big, counter, zoomBtn, picBtn, fullBtn, zoomCtl);
     // the magnifier sits in the page's lower right corner
     const placeZoom = () => {
       if (!big.offsetWidth) return;
@@ -1621,7 +1725,7 @@
       unfull.keys = (ev) => close.keys(ev);
       paint();
     }
-    const z = { s: 1, x: 0, y: 0 };
+    const z = { s: 1, x: 0, y: 0, r: 0 }; // r: turned by two fingers (while they are down)
     const zoomed = () => z.s > 1.01;
     function zoomTo(s, x = z.x, y = z.y, smooth = false) {
       z.s = Math.max(1, Math.min(5, s));
@@ -1631,7 +1735,8 @@
       z.y = Math.max(-my, Math.min(my, y));
       if (!zoomed()) { z.s = 1; z.x = z.y = 0; }
       big.style.transition = smooth ? "transform .2s ease-out" : "none";
-      big.style.transform = zoomed() ? "translate(" + z.x + "px," + z.y + "px) scale(" + z.s + ")" : "";
+      const rot = z.r ? " rotate(" + z.r + "deg)" : "";
+      big.style.transform = zoomed() ? "translate(" + z.x + "px," + z.y + "px) scale(" + z.s + ")" + rot : rot.trim();
       mid.classList.toggle("zoomed", zoomed());
     }
     const unzoom = () => { if (zoomed()) zoomTo(1, 0, 0, true); };
@@ -1643,7 +1748,7 @@
     };
     const pts = new Map();
     let sw = null, pinch = null, pan = null, tap = 0, tapT = 0;
-    const centre = () => { const [a1, b1] = [...pts.values()]; return { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2, d: Math.hypot(a1.x - b1.x, a1.y - b1.y) || 1 }; };
+    const centre = () => { const [a1, b1] = [...pts.values()]; return { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2, d: Math.hypot(a1.x - b1.x, a1.y - b1.y) || 1, a: Math.atan2(b1.y - a1.y, b1.x - a1.x) * 180 / Math.PI }; };
     mid.addEventListener("pointerdown", (ev) => {
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
       pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY });
@@ -1652,7 +1757,7 @@
         if (!full) toFull();
         if (sw) { big.style.transform = ""; sw = null; }
         const c = centre();
-        pinch = { d: c.d, s: z.s, cx: c.x, cy: c.y, x: z.x, y: z.y };
+        pinch = { d: c.d, s: z.s, cx: c.x, cy: c.y, x: z.x, y: z.y, a: c.a, turn: false };
         pan = null;
       } else if (pts.size === 1) {
         if (zoomed()) pan = { id: ev.pointerId, x: ev.clientX - z.x, y: ev.clientY - z.y };
@@ -1665,6 +1770,11 @@
       pt.x = ev.clientX; pt.y = ev.clientY;
       if (pinch && pts.size >= 2) {
         const c = centre(), r = mid.getBoundingClientRect();
+        // two fingers turning the page: it turns along (from 15°), and on
+        // letting go it lands on the nearest quarter turn
+        const da = ((c.a - pinch.a + 540) % 360) - 180;
+        if (!pinch.turn && Math.abs(da) > 15) pinch.turn = true;
+        z.r = pinch.turn ? da : 0;
         const s = Math.max(1, Math.min(5, pinch.s * c.d / pinch.d)), k = s / pinch.s;
         const ox = pinch.cx - (r.left + r.width / 2), oy = pinch.cy - (r.top + r.height / 2);
         zoomTo(s, ox - (ox - pinch.x) * k + (c.x - pinch.cx), oy - (oy - pinch.y) * k + (c.y - pinch.cy));
@@ -1681,7 +1791,16 @@
       const pt = pts.get(ev.pointerId);
       if (!pt) return;
       pts.delete(ev.pointerId);
-      if (pinch) { if (pts.size < 2) pinch = null; if (!pts.size) zoomTo(z.s, z.x, z.y); return; }
+      if (pinch) {
+        if (pts.size < 2) {
+          const r = z.r, q = Math.abs(r) >= 45 ? Math.sign(r) : 0;
+          pinch = null; z.r = 0;
+          if (q) { turn(q, r); return; }
+          if (r) zoomTo(z.s, z.x, z.y, true); // not far enough: back
+        }
+        if (!pts.size) zoomTo(z.s, z.x, z.y);
+        return;
+      }
       // a double tap with a finger: zoom in there, or back out
       const still = Math.hypot(pt.x - pt.x0, pt.y - pt.y0) < 10;
       if (ev.type === "pointerup" && still && !pts.size && !ev.target.closest("button")) {
@@ -1757,7 +1876,10 @@
     }
     // sharing is the main way; saving the second
     const share = h("button", { class: "btn big primary", type: "button", onclick: () => sharePdf() }, icon("shareSheet"), h("span", { text: t("share") }));
-    const save = h("button", { class: "btn big tonal", type: "button", onclick: () => savePdf() }, icon("download"), h("span", { text: t("save") }));
+    const save = h("button", { class: "btn big tonal", type: "button", onclick: () => (Upload.active() ? uploadPdf() : savePdf()) });
+    // with Upload set up it sends the PDF there instead of saving it
+    const saveFace = () => { const up = Upload.active(); save.replaceChildren(icon(up ? "upload" : "download"), h("span", { text: t(up ? "upload" : "save") })); };
+    saveFace();
     async function rename() {
       const input = h("input", { class: "input", value: docName(), "aria-label": t("fileName"), autocomplete: "off", enterkeyhint: "done", spellcheck: "false" });
       const err = h("p", { class: "msg err", hidden: true });
@@ -1772,7 +1894,7 @@
       setTimeout(() => { input.focus(); input.select(); }, 60);
       const p = modal({ title: t("fileName"), body, buttons: [{ label: t("ok"), kind: "primary", value: true, validate: () => !!okName() }, { label: t("cancel"), value: false }] });
       const ok = document.querySelector(".veil:last-of-type .btn.primary");
-      if (await p) { Doc.name = okName(); saveDoc(); paint(); }
+      if (await p) { const v = okName(); if (v !== Doc.name) { Doc.name = v; Doc.auto = null; } saveDoc(); paint(); }
     }
     const setBtn = ibtn("settings", t("settings"), () => { setBtn.classList.remove("pulse"); settings(); });
     const discard = () => discardDoc();
@@ -1780,10 +1902,11 @@
       const n = Doc.pages.length, p = cur();
       if (!n) return close();
       titleBtn.firstChild.textContent = docName() + ".pdf";
+      saveFace();
       counter.textContent = t("pageNo", { i: Doc.cur + 1, c: n });
       // full screen: the page at its true resolution (once made)
       const src = p && (full && p.full && p.fullFor === p.out ? p.full : p.view);
-      if (p && full && p.fullFor !== p.out) sharpView(p).then((u) => { if (u && full && cur() === p) paint(); }).catch(() => {});
+      if (p && full && !(p.full && p.fullFor === p.out)) sharpView(p).then((u) => { if (u && full && cur() === p) paint(); }).catch(() => {});
       if (p && big.getAttribute("src") !== src) { if (big.dataset.page !== String(Doc.cur) && !spin) zoomTo(1); big.src = src; }
       big.dataset.page = String(Doc.cur);
       big.alt = t("pageOf", { i: Doc.cur + 1, c: n });
@@ -1864,15 +1987,48 @@
     let reload = false;
     const group = (label, key, ...kids) => h("div", { class: "setgroup", "data-key": key || null }, h("div", { class: "setlabel", text: label }), ...kids);
     const section = (label, ic, note) => h("h3", { class: "setsection" }, h("span", { text: label }), note ? h("small", { class: "setnote", text: note }) : null);
+    // Upload: its own sheet (upload.js); here only where it goes
+    function upRow() {
+      const sub = h("small", { class: "muted", text: Upload.label(t) });
+      return h("button", { class: "setrow setlink", type: "button", "data-key": "upload", onclick: async () => {
+        if (await Upload.edit({ h, t, modal, icon })) { sub.textContent = Upload.label(t); if (pagesView.paint) pagesView.paint(); }
+      } }, h("span", { class: "settext" }, h("b", { text: t("upTitle") }), sub), icon("chevronDown"));
+    }
+    // the file name: a pattern, its parts inserted with a tap (no braces to
+    // type on a phone), the next name shown below
+    function nameGroup() {
+      const input = h("input", { class: "input", value: S.namePat, "aria-label": t("setName"), autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+      const next = h("small", { class: "muted namenext" });
+      const show = () => { const d = new Date(); next.textContent = "→ " + cleanName(fillName(S.namePat, d, lastNo(fillName(S.namePat, d)) + 1)) + ".pdf"; };
+      const set = (v) => {
+        S.namePat = v.trim() || NAME_DEF;
+        Store.set("namePat", S.namePat);
+        // the open document takes the new pattern (unless renamed by hand)
+        if (Doc.auto && Doc.pages.length) { Doc.name = null; docName(); saveDoc(); if (pagesView.paint) pagesView.paint(); }
+        show();
+      };
+      input.addEventListener("input", () => set(input.value));
+      const tok = (label, k) => h("button", { class: "chip", type: "button", text: label, onclick: () => {
+        const a = input.selectionStart == null ? input.value.length : input.selectionStart, b = input.selectionEnd == null ? a : input.selectionEnd;
+        input.setRangeText(k, a, b, "end"); input.focus(); set(input.value);
+      } });
+      show();
+      return group(t("setName"), "name", input,
+        h("div", { class: "chips" }, tok(t("tokYear"), "{YYYY}"), tok(t("tokMonth"), "{MM}"), tok(t("tokDay"), "{DD}"), tok(t("tokHour"), "{hh}"), tok(t("tokMinute"), "{mm}"), tok(t("tokCount"), "{n}"),
+          h("button", { class: "chip plain", type: "button", text: t("setNameReset"), onclick: () => { input.value = NAME_DEF; set(NAME_DEF); } })),
+        next, h("small", { class: "muted", text: t("setNameHint") }));
+    }
     const body = h("div", { class: "settings" },
       section(t("setDocs"), "doc"),
       group(t("setDpi"), "dpi", seg(t("setDpi"), S.dpi, [[300, "300 dpi"], [200, "200 dpi"], [150, "150 dpi"]], (v) => { S.dpi = v; Store.set("dpi", v); }), h("small", { class: "muted", text: t("setDpiHint") })),
-      group(t("setLook"), "", seg(t("setLook"), S.look, LOOKS.map(([m, k]) => [m, t(k)]), (v) => { S.look = v; Store.set("look", v); })),
       group(t("setPaper"), "paper", seg(t("setPaper"), S.paper, [["a4", "A4"], ["letter", "Letter"]], (v) => { S.paper = v; Store.set("paper", v); applyPaper(); })),
+      group(t("setLook"), "", seg(t("setLook"), S.look, LOOKS.map(([m, k]) => [m, t(k)]), (v) => { S.look = v; Store.set("look", v); })),
+      nameGroup(),
       sw(t("setAutoShot"), t("setAutoShotHint"), S.autoShot, (v) => { S.autoShot = v; Store.set("autoShot", v); }),
       sw(t("setReview"), t("setReviewHint"), S.review, (v) => { S.review = v; Store.set("review", v); }),
       sw(t("setAutoRotate"), t("setAutoRotateHint"), S.autoRotate, (v) => { S.autoRotate = v; Store.set("autoRotate", v); }),
       sw(t("ocrLabel"), t("setOcrHint"), S.ocr, (v) => { S.ocr = v; Store.set("ocr", v); if (v) Doc.pages.forEach((p) => ocrStart(p)); if (pagesView.paint) pagesView.paint(); }, "ocr"),
+      upRow(),
       section(t("setApp"), "phone", "v" + VERSION),
       PHONE ? sw(t("setQuick"), t("setQuickHint"), S.quick, (v) => { S.quick = v; Store.set("quick", v); }) : null,
       group(t("setLang"), "", seg(t("setLang"), S.lang, [["auto", t("auto")], ["de", "Deutsch"], ["en", "English"]], (v) => { S.lang = v; Store.set("lang", v); reload = true; })),
@@ -2005,20 +2161,21 @@
         h("button", { class: "trust", type: "button", onclick: about, "aria-label": [t("promiseLocal"), t("promiseOffline"), t("promiseNoTrack"), t("promiseFree")].join(", ") },
           icon("lock"), ["trustLocal", "trustOffline", "trustNoTrack", "trustNoAccount"].map((k, i) => [i ? h("i", { "aria-hidden": "true", text: "·" }) : null, h("span", { text: t(k) })]).flat().filter(Boolean)),
         legalLinks()));
-    const promo = phonePromo();
-    Home.el.classList.toggle("withpromo", !!promo && promo.tagName === "ASIDE");
-    if (promo) Home.el.append(promo);
+    const side = sidePanels();
+    Home.el.classList.toggle("withpromo", side.some((x) => x.tagName === "ASIDE"));
+    Home.el.classList.toggle("withtabs", side.some((x) => x.classList.contains("promotabs")));
+    Home.el.append(...side);
   }
   // throw the unsaved document away (asks first)
   // no question first: the toast brings the document back
   async function discardDoc() {
-    const keep = { pages: Doc.pages.slice(), cur: Doc.cur, name: Doc.name };
+    const keep = { pages: Doc.pages.slice(), cur: Doc.cur, name: Doc.name, auto: Doc.auto };
     clearDoc();
     if (pagesView.close) pagesView.close();
     paintHome();
     toast(t("discarded"), "", 8000, () => {
       if (Doc.pages.length) return; // a new document was started meanwhile
-      Doc.name = keep.name;
+      Doc.name = keep.name; Doc.auto = keep.auto;
       Doc.pages = keep.pages;
       Doc.cur = keep.cur;
       for (const p of Doc.pages) { urls(p); Store.savePage(p); }
@@ -2100,12 +2257,36 @@
     }
     try { await navigator.clipboard.writeText(url); toast(t("copied")); } catch { toast(url, "", 8000); }
   }
-  // desktop: ScanDoc is made for the phone. The right half of the screen
-  // (can be closed for good): the app in a phone, and the way to get it there.
+  // desktop, right half: two panels on top of each other. "Best on your
+  // phone" on top; closed, the features below show. Each closed panel
+  // leaves a tab at the edge that brings it to the front again.
+  function sidePanels() {
+    if (standalone() || !window.qrcode) return [];
+    const phoneOff = Store.get("promoHide", false), featOff = Store.get("featHide", false);
+    const tab = (ic, label, run) => h("button", { class: "promotab", type: "button", onclick: () => { run(); paintHome(); } }, icon(ic), h("span", { text: label }));
+    const tabs = [phoneOff ? tab("phone", t("phoneTab"), () => Store.set("promoHide", false)) : null,
+      featOff ? tab("features", t("featTab"), () => { Store.set("featHide", false); Store.set("promoHide", true); }) : null].filter(Boolean);
+    const panel = !phoneOff ? phonePromo() : !featOff ? featPanel() : null;
+    return [panel, tabs.length ? h("div", { class: "promotabs" }, tabs) : null].filter(Boolean);
+  }
+  // the footer of both panels: GitHub left, sharing right
+  const panelBtns = () => h("div", { class: "promobtns" },
+    ghLink("btn small ghost"),
+    h("button", { class: "btn small", type: "button", onclick: shareApp }, icon("shareSheet"), h("span", { text: t("shareApp") })));
+  // what ScanDoc does, in eight short points
+  function featPanel() {
+    const items = [["pageFind", 1], ["text", 2], ["invert", 3], ["rotateRight", 4], ["shareSheet", 5], ["picture", 6], ["lock", 7], ["install", 8]];
+    return h("aside", { class: "promo feat", "aria-label": t("featTitle") },
+      ibtn("close", t("notNow"), () => { Store.set("featHide", true); paintHome(); }, "promoclose"),
+      h("div", { class: "promohead" },
+        h("span", { class: "promobadge" }, icon("github"), h("span", { text: t("featBadge") })),
+        h("h2", { text: t("featTitle") })),
+      h("ul", { class: "featlist" }, items.map(([ic, n]) => h("li", null, h("span", { class: "featic", html: ICONS[ic] }),
+        h("div", null, h("b", { text: t("f" + n) }), h("span", { class: "muted", text: t("f" + n + "t") }))))),
+      panelBtns());
+  }
+  // ScanDoc is made for the phone: the app in a phone, and the way to get it there
   function phonePromo() {
-    if (standalone() || !window.qrcode) return null;
-    // closed: a small tab at the edge brings it back
-    if (Store.get("promoHide", false)) return h("button", { class: "promotab", type: "button", onclick: () => { Store.set("promoHide", false); paintHome(); } }, icon("phone"), h("span", { text: t("phoneTab") }));
     const url = appUrl();
     const qr = qrcode(0, "M");
     qr.addData(url); qr.make();
@@ -2131,11 +2312,9 @@
         h("p", { class: "muted", text: t("phoneText") })),
       h("div", { class: "promorow" },
         h("div", { class: "phone", "aria-hidden": "true" }, h("div", { class: "phonescreen" },
-          ["home", "editor", "pages"].map((x) => h("img", { src: "screenshots/" + x + ".png", alt: "", width: 563, height: 1218, decoding: "async" })))),
+          ["home", "editor", "pages"].map((x) => h("img", { src: "screenshots/" + (LANG === "de" ? "de/" : "") + x + ".png", alt: "", width: 563, height: 1218, decoding: "async" })))),
         h("div", { class: "promoqr" }, cv, h("span", { class: "promoqrcap" }, icon("phone"), h("span", { text: t("phoneScan") })))),
-      h("div", { class: "promobtns" },
-        ghLink("btn small ghost"),
-        h("button", { class: "btn small", type: "button", onclick: shareApp }, icon("shareSheet"), h("span", { text: t("shareApp") }))));
+      panelBtns());
     return box;
   }
   // the source code on GitHub (the classic mark)
@@ -2149,7 +2328,7 @@
     const d = h("div", { class: "heroart" + (HERO_ANIM ? " anim" : ""), "aria-hidden": "true" });
     setHTML(d, '<svg viewBox="0 0 160 120" width="160" height="120"><defs><linearGradient id="hscan" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity="0"/><stop offset="1" stop-color="currentColor" stop-opacity=".35"/></linearGradient>' +
       '<clipPath id="hclip"><rect x="44" y="10" width="72" height="100" rx="6"/></clipPath></defs>' +
-      '<rect x="44" y="10" width="72" height="100" rx="6" class="hpage"/><path d="M56 34h48M56 46h48M56 58h36M56 70h44M56 82h28" class="hline"/>' +
+      '<rect x="44" y="10" width="72" height="100" rx="6" class="hpage"/><path d="M56 32h48M56 44h48M56 56h36M56 68h44M56 80h28" class="hline"/>' +
       '<g clip-path="url(#hclip)"><rect x="44" y="-14" width="72" height="24" class="hscan" fill="url(#hscan)"/></g>' +
       '<path d="M36 22V8h14" class="hmark m1"/><path d="M110 8h14v14" class="hmark m2"/><path d="M124 98v14h-14" class="hmark m3"/><path d="M50 112H36V98" class="hmark m4"/>' +
       // done: a PDF
@@ -2211,6 +2390,9 @@
     if (saved && saved.exported) Store.clear(); // finished last time (saved or shared)
     else if (saved && saved.pages.length) {
       Doc.name = saved.name;
+      // a document of 1.0 named by default: its counter still counts
+      const old = !saved.auto && /^ScanDoc_(\d{4}-\d\d-\d\d)_(\d{3,})$/.exec(saved.name || "");
+      Doc.auto = saved.auto || (old ? { key: "ScanDoc_" + old[1] + "_#", n: +old[2] } : null);
       Doc.pages = saved.pages.map((p) => { const x = { ...p }; urls(x); return x; });
       Doc.cur = Doc.pages.length - 1;
       if (S.ocr) Doc.pages.forEach((p) => { if (p.out && !p.out.ocr) ocrStart(p); });
