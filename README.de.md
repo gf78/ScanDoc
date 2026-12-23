@@ -157,12 +157,13 @@ holen sie beim nächsten Öffnen.
 ## Fremdbibliotheken aktualisieren
 
 ```sh
-node tools/update-vendor.mjs          # tesseract.js, Core, deu/eng-Modelle, qrcode-generator, PDF.js
-node tools/update-vendor.mjs --qr-only
+node tools/update-vendor.mjs          # die festgelegten Versionen erneut: tesseract.js, Core, deu/eng-Modelle, qrcode-generator, PDF.js
+node tools/update-vendor.mjs --accept pdfjs-dist@6.6.0   # andere Version festlegen
 ```
 
 Die Pakete kommen aus der npm-Registry. Vor dem Schreiben nach
-`public/vendor/` wird ihre sha512-Integrität geprüft. Die Versionen stehen in
+`public/vendor/` werden sie gegen die Versionen und sha512-Hashes in
+`tools/vendor-lock.json` geprüft. Die Versionen stehen in
 `public/vendor/VERSIONS.json`, daraus entsteht die Lizenzseite. Die App
 selbst kontaktiert die Registry nie.
 
@@ -181,16 +182,16 @@ im Hauptverzeichnis einer Domain und in einem Unterpfad
 
 ### GitHub Pages
 
-`.github/workflows/pages.yml` prüft die Prüfwerte und veröffentlicht
-`public/` bei jedem Push auf `main`. Einmalig im Repository: Settings →
+`.github/workflows/pages.yml` prüft die Prüfwerte, führt den
+End-to-End-Test aus und veröffentlicht `public/` bei jedem Push auf `main`. Einmalig im Repository: Settings →
 Pages → Source: „GitHub Actions“. Eine eigene Domain kommt an dieselbe
 Stelle.
-`cleanup.yml` löscht danach die abgeschlossenen Läufe samt Logs.
+`cleanup.yml` löscht danach erfolgreiche Läufe, die älter als 30 Tage sind.
 
 Pages kann keine HTTP-Header setzen. Die CSP steht zusätzlich als
 `<meta>`-Tag in jeder Seite, und ab dem zweiten Aufruf setzt der Service
-Worker alle Header selbst; nur beim allerersten Laden fehlen Frame-Schutz
-und Permissions-Policy. `robots.txt`, `sitemap.xml` und `/.well-known/security.txt` zählen
+Worker alle Header selbst; nur beim allerersten Laden fehlt die
+Permissions-Policy (Frames verhindert dort `js/lang.js`). `robots.txt`, `sitemap.xml` und `/.well-known/security.txt` zählen
 nur im Hauptverzeichnis einer Domain, also mit eigener Domain.
 
 ### Caddy
@@ -226,8 +227,11 @@ erhalten.
 |---|---|
 | `public/` | die Website, genau so, wie sie auf den Server kommt |
 | `public/index.html`, `app.css` | die Seite |
-| `public/js/app.js` | Oberfläche: Screens, Sheets, Kamera, Export |
-| `public/js/scan.js` | Seitenerkennung, Entzerren, Filter, PDF-Erzeugung |
+| `public/js/ui.js` | was alle Screens nutzen: DOM-Helfer, Dialoge, Hinweise, Einstellungen |
+| `public/js/doc.js` | das offene Dokument: Seiten, Speichern, Erzeugen, Lesen |
+| `public/js/editor.js`, `camera.js`, `pages.js` | Ecken-Editor, Kamera, Seitenansicht |
+| `public/js/app.js` | Export, Einstellungen, Startbildschirm, Updates |
+| `public/js/scan.js`, `scan-worker.js` | Seitenerkennung, Entzerren, Filter, PDF-Erzeugung; der Worker, der die Seiten erzeugt |
 | `public/js/ocr.js` | Texterkennung und Drehprüfung (Tesseract-Worker) |
 | `public/js/store.js` | das offene Dokument in IndexedDB, Einstellungen |
 | `public/js/upload.js` | optionales Hochladen: WebDAV, HTTP, sein Einstellungs-Sheet |

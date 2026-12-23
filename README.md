@@ -145,12 +145,12 @@ pick it up the next time they are opened.
 ## Update third-party files
 
 ```sh
-node tools/update-vendor.mjs          # latest tesseract.js, core, deu/eng models, qrcode-generator, PDF.js
-node tools/update-vendor.mjs --qr-only
+node tools/update-vendor.mjs          # the pinned versions again: tesseract.js, core, deu/eng models, qrcode-generator, PDF.js
+node tools/update-vendor.mjs --accept pdfjs-dist@6.6.0   # pin another version
 ```
 
-Packages come from the npm registry and are checked against its sha512
-integrity before anything is written to `public/vendor/`. Versions are recorded in
+Packages come from the npm registry and are checked against the
+versions and sha512 hashes in `tools/vendor-lock.json` before anything is written to `public/vendor/`. Versions are recorded in
 `public/vendor/VERSIONS.json`; the licences page is generated from it. The app itself never contacts the registry.
 
 ## Deploy
@@ -167,15 +167,15 @@ the root of a domain and in a sub-path (`https://user.github.io/ScanDoc/`).
 
 ### GitHub Pages
 
-`.github/workflows/pages.yml` checks the hashes and publishes `public/` on
-every push to `main`. Once, in the repository: Settings → Pages → Source:
+`.github/workflows/pages.yml` checks the hashes, runs the end-to-end test
+and publishes `public/` on every push to `main`. Once, in the repository: Settings → Pages → Source:
 "GitHub Actions". A custom domain goes in the same place.
-`cleanup.yml` then deletes the finished runs with their logs.
+`cleanup.yml` then deletes successful runs older than 30 days.
 
 Pages cannot set HTTP headers. The CSP is also in a `<meta>` tag of every
 page, and from the second visit on the service worker adds all headers
-itself; only the very first page load has no frame protection or
-permissions policy. `robots.txt`, `sitemap.xml` and `/.well-known/security.txt` only count
+itself; only the very first page load has no permissions policy
+(`js/lang.js` keeps the app out of frames there). `robots.txt`, `sitemap.xml` and `/.well-known/security.txt` only count
 at the root of a domain, so with a custom domain.
 
 ### Caddy
@@ -209,8 +209,11 @@ are kept from the last version.
 |---|---|
 | `public/` | the website, exactly as it goes on the server |
 | `public/index.html`, `app.css` | the page |
-| `public/js/app.js` | UI: screens, sheets, camera, export |
-| `public/js/scan.js` | page detection, straightening, filters, PDF writer |
+| `public/js/ui.js` | what all screens use: DOM helpers, dialogs, toasts, settings |
+| `public/js/doc.js` | the open document: pages, storing, making, reading |
+| `public/js/editor.js`, `camera.js`, `pages.js` | corner editor, camera, pages screen |
+| `public/js/app.js` | export, settings sheet, start screen, updates |
+| `public/js/scan.js`, `scan-worker.js` | page detection, straightening, filters, PDF writer; the worker that makes the pages |
 | `public/js/ocr.js` | text recognition and turn check (Tesseract worker) |
 | `public/js/store.js` | the open document in IndexedDB, settings |
 | `public/js/upload.js` | optional upload: WebDAV, HTTP, its settings sheet |

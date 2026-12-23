@@ -40,5 +40,7 @@ scan.example.org {
 	header /legal/* Content-Security-Policy "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	# the OCR worker loads its core with importScripts: no Trusted Types there
-	header /vendor/tesseract/* Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+	# (the worker that makes the pages: the same)
+	@workers path /vendor/tesseract/* /js/scan-worker.js
+	header @workers Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
 }

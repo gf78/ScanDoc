@@ -3,6 +3,9 @@
 // language, title and manifest at it. app.js reads SCANDOC_LANG.
 (function () {
   "use strict";
+  // never inside another site's page (a host like GitHub Pages cannot send
+  // frame-ancestors, and a <meta> tag cannot say it): nothing is shown there
+  if (window.top !== window.self) { window.stop(); document.documentElement.replaceChildren(); return; }
   let set = "auto";
   try { set = JSON.parse(localStorage.getItem("scandoc.lang")) || "auto"; } catch { /* private mode */ }
   const nav = navigator.language || "", all = navigator.languages || [];

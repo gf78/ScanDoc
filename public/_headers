@@ -27,6 +27,10 @@
 /vendor/tesseract/*
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
 
+# the worker that makes the pages: the same
+/js/scan-worker.js
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
+
 # the service worker and the manifest: always checked for a new version
 /sw.js
   Cache-Control: no-cache

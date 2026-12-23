@@ -4,16 +4,23 @@
 //            it up: white balance and shadows from the paper's colour,
 //            sharper text, black and white with a local threshold
 //   pdf      writes the pages as a PDF/A-2b (sRGB output intent, XMP)
+//   page     all of render for one photo, with its small pictures: runs in
+//            scan-worker.js, so the app stays responsive while it works
+// Runs in the page and in a worker (no window, no document there).
 // The page's text (OCR) comes from ocr.js (Tesseract in the browser): pdf()
 // writes it as an invisible text layer per page (see textLayer below).
 (function () {
   "use strict";
 
   const canvas = (w, h) => {
+    if (typeof document === "undefined") return new OffscreenCanvas(w, h);
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
     return c;
   };
+
+  const toBlob = (c, type, quality) => (c.convertToBlob ? c.convertToBlob({ type, quality })
+    : new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("no picture"))), type, quality)));
 
   // ------------------------------------------------------------------ detect
   // Two ways to find the page, the better one wins:
@@ -782,15 +789,57 @@
   // CompressionStream). { kind, w, h, comps, bytes, dpi }
   async function encode(cv, mode, dpi = 300) {
     const w = cv.width, h = cv.height;
-    if (mode === "bw" && window.CompressionStream) {
+    if (mode === "bw" && self.CompressionStream) {
       const d = cv.getContext("2d").getImageData(0, 0, w, h).data, row = (w + 7) >> 3, bits = new Uint8Array(row * h);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4] > 127) bits[y * row + (x >> 3)] |= 0x80 >> (x & 7);
       const z = await new Response(new Blob([bits]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
       return { kind: "bits", w, h, comps: 1, bytes: new Uint8Array(z), g4: g4(bits, w, h), dpi };
     }
-    const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", mode === "gray" ? 0.6 : mode === "original" ? 0.72 : 0.66));
+    const blob = await toBlob(cv, "image/jpeg", mode === "gray" ? 0.6 : mode === "original" ? 0.72 : 0.66);
     const bytes = new Uint8Array(await blob.arrayBuffer()), info = jpegInfo(bytes);
     return { kind: "jpeg", w: info ? info.w : w, h: info ? info.h : h, comps: info ? info.comps : 3, bytes, dpi };
+  }
+  // a photo as a bitmap of at most 4000 px on its long side
+  async function bitmap(src) {
+    const bm = await createImageBitmap(src), big = Math.max(bm.width, bm.height);
+    if (big <= 4000) return bm;
+    const k = 4000 / big, c = canvas(Math.round(bm.width * k), Math.round(bm.height * k));
+    c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
+    bm.close();
+    return c;
+  }
+  // A page made from its photo, corners, turn and look. job: { id, src, q,
+  // rot, mode, inv, dpi, paper }; resolves { out (see encode), viewBlob,
+  // thumbBlob, wide, light (0 black … 255 white) }.
+  // The flat (straightened) page of the last one made is kept: a new look or
+  // a turn of that page starts from it instead of the photo (one page only:
+  // about 35 MB at 300 dpi). It is never read again after an await: another
+  // page may have taken its place by then
+  let kept = null;
+  async function page(job) {
+    paper(job.paper);
+    const { q, rot, mode, inv } = job, key = job.id + "|" + JSON.stringify(q) + "|" + job.dpi + "|" + job.paper;
+    let own = kept && kept.key === key ? kept : null, cv = own && finish(own.flat, q, rot, mode, own.dpi, inv);
+    if (!cv) {
+      kept = own = null; // free the old one first
+      const bm = await bitmap(job.src);
+      paper(job.paper);
+      const dpi = fitDpi(q, bm.width, bm.height, job.dpi), flat = flatten(bm, q, dpi);
+      kept = own = { key, flat, dpi, light: lightness(flat) };
+      cv = finish(flat, q, rot, mode, dpi, inv) || render(bm, q, rot, mode, dpi, inv);
+      if (bm.close) bm.close();
+    }
+    const out = await encode(cv, mode, own.dpi);
+    out.rot = rot;
+    const small = (max, quality) => {
+      const k = Math.min(1, max / Math.max(cv.width, cv.height)), c = canvas(Math.round(cv.width * k), Math.round(cv.height * k)), g = c.getContext("2d");
+      g.imageSmoothingQuality = "high";
+      g.drawImage(cv, 0, 0, c.width, c.height);
+      return toBlob(c, "image/jpeg", quality);
+    };
+    const viewBlob = await small(2000, 0.85), thumbBlob = await small(240, 0.8), wide = cv.width > cv.height;
+    cv.width = cv.height = 0;
+    return { out, viewBlob, thumbBlob, wide, light: own.light };
   }
   // ------------------------------------------------------------------ CCITT G4
   // Black and white pages as CCITT Group 4 (ITU-T T.6), what fax machines and
@@ -997,7 +1046,7 @@
     return h;
   }
   async function deflate(bytes) {
-    if (!window.CompressionStream) return null;
+    if (!self.CompressionStream) return null;
     return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
   }
 
@@ -1119,7 +1168,7 @@
 
   // a page stored before G4 (or without it): coded now from its bits
   async function g4From(pg) {
-    if (!window.DecompressionStream) return null;
+    if (!self.DecompressionStream) return null;
     const bits = new Uint8Array(await new Response(new Blob([pg.bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
     return g4(bits, pg.w, pg.h);
   }
@@ -1132,5 +1181,5 @@
     return new Blob([latin1("P4\n" + pg.w + " " + pg.h + "\n"), bits], { type: "image/x-portable-bitmap" });
   }
 
-  window.Scan = { headings, detect, fallback, order, render, flatten, finish, encode, pdf, ocrImage, iccSRGB, outSize, aspect, homography, paper, fitDpi, lightness, g4 };
+  self.Scan = { page, bitmap, headings, detect, fallback, order, render, flatten, finish, encode, pdf, ocrImage, iccSRGB, outSize, aspect, homography, paper, fitDpi, lightness, g4 };
 })();

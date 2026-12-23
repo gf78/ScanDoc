@@ -4,7 +4,7 @@
 //           ownCloud, most NAS and hosting)
 //   HTTP    POST/PUT/PATCH to any address: the file as it is, as a form
 //           (multipart) or as JSON from an editable template (base64)
-// Passwords and tokens are kept encrypted (AES-GCM) with a key the browser
+// Passwords, tokens, headers, fields and the JSON template are kept encrypted (AES-GCM) with a key the browser
 // keeps in IndexedDB and never hands out (not extractable): the stored
 // settings alone are no use to anyone. Off by default; switching it on
 // needs a confirmation that documents then leave the device.
@@ -47,11 +47,14 @@
   }
   async function unseal(sealed) {
     if (!sealed) return "";
+    // never "" for something that was there: it would be sent without a
+    // sign-in, and saving would overwrite it
     try {
       const [iv, c] = sealed.split(".");
       return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, await key(), unb64(c)));
-    } catch { return ""; }
+    } catch { throw new Error(LOST); }
   }
+  const LOST = "secret_lost";
 
   // ------------------------------------------------------------ settings
   // the JSON body: any structure; placeholders in its strings are filled in
@@ -63,11 +66,31 @@
     webdav: { url: "", folder: "ScanDoc/{YYYY}", user: "", pass: "", conflict: "rename", photos: false },
     http: { url: "", method: "POST", auth: "none", user: "", pass: "", token: "", body: "form", field: "file", fields: "", json: JSON_DEF, headers: "", photos: false },
   };
-  const SECRETS = { webdav: ["pass"], http: ["pass", "token"] };
+  const SECRETS = { webdav: ["pass"], http: ["pass", "token", "headers", "fields", "json"] };
+  const PLAIN_V1 = ["headers", "fields", "json"]; // not encrypted up to 1.1.2 (settings without v)
   function load() {
     const c = window.Store.get("upload", null) || {};
     return { ...DEF, ...c, webdav: { ...DEF.webdav, ...(c.webdav || {}) }, http: { ...DEF.http, ...(c.http || {}) } };
   }
+  // the settings with their secrets readable; lost(k, f): called for one
+  // that cannot be read (else it throws)
+  async function unlocked(c, only, lost) {
+    const out = { ...c, webdav: { ...c.webdav }, http: { ...c.http } };
+    for (const k of only) for (const f of SECRETS[k]) {
+      if (!c.v && PLAIN_V1.includes(f)) continue;
+      try { out[k][f] = await unseal(c[k][f]); } catch (e) { if (!lost) throw e; out[k][f] = ""; lost(k, f); }
+    }
+    return out;
+  }
+  // settings of 1.1.2 and before: what was plain gets encrypted too
+  async function migrate() {
+    const old = window.Store.get("upload", null);
+    if (!old || old.v || !old.http) return;
+    const http = { ...old.http };
+    for (const f of PLAIN_V1) http[f] = await seal(http[f]);
+    if (JSON.stringify(window.Store.get("upload", null)) === JSON.stringify(old)) window.Store.set("upload", { ...old, http, v: 2 });
+  }
+  migrate().catch(() => { /* next time */ });
   const active = () => { const c = load(); return c.consent && (c.target === "webdav" || c.target === "http") && !!c[c.target].url; };
   const host = (u) => { try { return new URL(u).host; } catch { return u; } };
 
@@ -82,23 +105,38 @@
 
   // ------------------------------------------------------------ requests
   // XMLHttpRequest for the upload's progress (fetch has none)
-  function send(method, url, { headers = {}, body = null, progress, timeout = 120000 } = {}) {
-    return new Promise((ok) => {
+  // timeout: ms without any progress, not for the whole transfer (a large
+  // document on a slow line takes its time)
+  // size: a download, worth it only if it is that long
+  function send(method, url, { headers = {}, body = null, progress, timeout = 120000, size = 0 } = {}) {
+    return new Promise((ok, fail) => {
       const x = new XMLHttpRequest();
       try { x.open(method, url, true); } catch { ok({ status: 0, text: "" }); return; }
       for (const [k, v] of Object.entries(headers)) if (v != null && v !== "") x.setRequestHeader(k, v);
-      x.timeout = timeout;
-      if (progress && x.upload) x.upload.onprogress = (e) => { if (e.lengthComputable) progress(e.loaded / e.total); };
-      x.onload = () => ok({ status: x.status, text: typeof x.responseText === "string" ? x.responseText.slice(0, 300) : "" });
-      x.onerror = () => ok({ status: 0, text: "" });
-      x.ontimeout = () => ok({ status: -1, text: "" });
-      x.send(body);
+      if (size) {
+        x.responseType = "arraybuffer";
+        x.onreadystatechange = () => { const n = x.readyState === 2 && !x.getResponseHeader("Content-Encoding") && x.getResponseHeader("Content-Length"); if (n && +n !== size) x.abort(); };
+      }
+      let timer = 0, late = false;
+      const alive = () => { clearTimeout(timer); timer = setTimeout(() => { late = true; x.abort(); }, timeout); };
+      const end = (r) => { clearTimeout(timer); ok(r); };
+      if (progress && x.upload) x.upload.onprogress = (e) => { alive(); if (e.lengthComputable) progress(e.loaded / e.total); };
+      x.onprogress = alive;
+      x.onload = () => end({ status: x.status, text: size ? "" : x.responseText.slice(0, 300), data: size ? x.response : null });
+      x.onerror = () => end({ status: 0, text: "" });
+      x.onabort = () => end({ status: late ? -1 : 0, text: "" });
+      alive();
+      try { x.send(body); } catch (e) { clearTimeout(timer); fail(e); }
     });
   }
-  // once more after a short wait when the server is busy or the line dropped
-  async function request(method, url, opt) {
+  // once more after a short wait when the server is busy (429, 503: it did
+  // not take the request). When the line dropped or a gateway gave up, the
+  // server may have it already: repeated only if again: true, where twice
+  // is the same as once
+  const UNSURE = [0, 502, 504];
+  async function request(method, url, opt = {}) {
     let r = await send(method, url, opt);
-    if ([0, 429, 502, 503, 504].includes(r.status)) { await new Promise((w) => setTimeout(w, 2000)); r = await send(method, url, opt); }
+    if ([429, 503].includes(r.status) || (opt.again && UNSURE.includes(r.status))) { await new Promise((w) => setTimeout(w, 2000)); r = await send(method, url, opt); }
     return r;
   }
   function failure(t, r) {
@@ -110,17 +148,24 @@
   const ok2xx = (r) => r.status >= 200 && r.status < 300;
   const basic = (u, p) => "Basic " + b64(new TextEncoder().encode(u + ":" + p));
 
-  async function davAuth(c) { const p = await unseal(c.pass); return c.user || p ? { Authorization: basic(c.user, p) } : {}; }
+  const davAuth = (c) => (c.user || c.pass ? { Authorization: basic(c.user, c.pass) } : {});
   const davBase = (c) => c.url.trim().replace(/\/*$/, "/");
   // the folder, made where missing (a folder that is there answers 405)
   async function davFolder(t, c, auth, name) {
     let at = davBase(c);
     for (const d of fill(c.folder, name).split("/").map((x) => x.trim()).filter((x) => x && x !== "." && x !== "..")) {
       at += encodeURIComponent(d) + "/";
-      const r = await request("MKCOL", at, { headers: auth, timeout: 30000 });
+      const r = await request("MKCOL", at, { headers: auth, timeout: 30000, again: true });
       if (!(ok2xx(r) || r.status === 405 || r.status === 301)) throw failure(t, r);
     }
     return at;
+  }
+  // is this very file on the server? (after a PUT without an answer)
+  async function davHas(url, auth, blob) {
+    const r = await request("GET", url, { headers: auth, size: blob.size });
+    if (!ok2xx(r) || !r.data || r.data.byteLength !== blob.size) return false;
+    const a = new Uint8Array(r.data), b = new Uint8Array(await blob.arrayBuffer());
+    return a.every((v, i) => v === b[i]);
   }
   // "Keep both": If-None-Match: * fails (412) where the name is taken, then
   // "name (2).pdf" and so on; "Replace" writes over it
@@ -128,22 +173,35 @@
     const dot = name.lastIndexOf("."), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
     for (let i = 1; i < 100; i++) {
       const n = i === 1 ? name : stem + " (" + i + ")" + ext;
-      const r = await request("PUT", at + encodeURIComponent(n), { headers: { ...auth, "Content-Type": blob.type || "application/octet-stream", "If-None-Match": c.conflict === "rename" ? "*" : "" }, body: blob, progress });
-      if (r.status === 412 && c.conflict === "rename") continue;
+      const both = c.conflict === "rename", url = at + encodeURIComponent(n);
+      const put = () => request("PUT", url, { headers: { ...auth, "Content-Type": blob.type || "application/octet-stream", "If-None-Match": both ? "*" : "" }, body: blob, progress, again: !both });
+      let r = await put();
+      // no answer: it may have arrived all the same, and sending it again
+      // would make a second copy
+      if (both && (UNSURE.includes(r.status) || r.status === -1)) {
+        await new Promise((w) => setTimeout(w, 2000));
+        if (await davHas(url, auth, blob)) return n;
+        if (r.status !== -1) r = await put();
+      }
+      // taken: perhaps by this very file, as browsers repeat a PUT by
+      // themselves when the line drops
+      if (r.status === 412 && both) { if (await davHas(url, auth, blob)) return n; continue; }
       if (!ok2xx(r)) throw failure(t, r);
       return n;
     }
     throw new Error(t("errStatus", { status: 412 }));
   }
-  async function viaWebdav(t, c, pdf, photos, progress) {
-    const auth = await davAuth(c), name = pdf.name.replace(/\.pdf$/i, "");
+  async function viaWebdav(t, c, pdf, photos, progress, sent) {
+    const auth = davAuth(c), name = pdf.name.replace(/\.pdf$/i, "");
     const at = await davFolder(t, c, auth, name);
     const total = pdf.size + photos.reduce((s, f) => s + f.size, 0) || 1;
     let done = 0;
     const part = (f) => (x) => progress((done + x * f.size) / total);
-    const saved = await davPut(t, c, auth, at, pdf.name, pdf, part(pdf));
-    done += pdf.size;
-    for (const f of photos) { await davPut(t, c, auth, at, f.name, f, part(f)); done += f.size; }
+    // sent: what an earlier try brought there already (a photo failed after the PDF)
+    const once = async (f) => { const k = at + f.name; if (!sent.has(k)) sent.set(k, await davPut(t, c, auth, at, f.name, f, part(f))); done += f.size; return sent.get(k); };
+    const saved = await once(pdf);
+    for (const f of photos) await once(f);
+    sent.clear();
     return host(c.url) + " · " + decodeURIComponent(at.slice(davBase(c).length)) + saved;
   }
 
@@ -159,8 +217,8 @@
   async function httpRequest(c, pdf, photos) {
     const name = pdf.name.replace(/\.pdf$/i, "");
     const headers = Object.fromEntries(lines(c.headers, ":").map(([k, v]) => [k, fill(v, name)]));
-    if (c.auth === "basic") headers.Authorization = basic(c.user, await unseal(c.pass));
-    if (c.auth === "bearer") headers.Authorization = "Bearer " + (await unseal(c.token));
+    if (c.auth === "basic") headers.Authorization = basic(c.user, c.pass);
+    if (c.auth === "bearer") headers.Authorization = "Bearer " + c.token;
     const fields = lines(c.fields, "=").map(([k, v]) => [k, fill(v, name)]);
     let body;
     if (c.body === "file") {
@@ -180,15 +238,18 @@
   }
   async function viaHttp(t, c, pdf, photos, progress) {
     const q = await httpRequest(c, pdf, photos);
-    const r = await request(q.method, q.url, { headers: q.headers, body: q.body, progress });
+    const r = await request(q.method, q.url, { headers: q.headers, body: q.body, progress, again: q.method === "PUT" });
     if (!ok2xx(r)) throw failure(t, r);
     return host(c.url) + " · " + r.status;
   }
   // the PDF (and, if set, the photos) to the server; resolves to where it went
-  async function upload(t, pdf, photos, progress = () => {}) {
-    const c = load();
+  // sent: a Map kept by the caller over a second try
+  async function upload(t, pdf, photos, progress = () => {}, sent = new Map()) {
     if (!active()) throw new Error("off");
-    return c.target === "webdav" ? viaWebdav(t, c.webdav, pdf, photos, progress) : viaHttp(t, c.http, pdf, photos, progress);
+    const stored = load(), k = stored.target;
+    let c;
+    try { c = (await unlocked(stored, [k]))[k]; } catch (e) { throw e.message === LOST ? new Error(t("errSecret")) : e; }
+    return k === "webdav" ? viaWebdav(t, c, pdf, photos, progress, sent) : viaHttp(t, c, pdf, photos, progress);
   }
   // the smallest valid PDF: one empty page (for "Send test file")
   function testPdf() {
@@ -206,9 +267,10 @@
   // (switching keeps both). Saved only with the confirmations ticked.
   async function edit(kit) {
     const { h, t, modal, icon } = kit;
-    const c = load();
-    // the secrets as typed (shown as dots); stored sealed
-    for (const k of ["webdav", "http"]) for (const f of SECRETS[k]) c[k][f] = await unseal(c[k][f]);
+    // the secrets as typed (shown as dots); stored sealed. One that cannot be
+    // read is asked for again and stays as it is until typed anew
+    const stored = load(), lost = [];
+    const c = await unlocked(stored, ["webdav", "http"], (k, f) => lost.push([k, f]));
     const seg = (label, value, opts, on) => h("div", { class: "seg wide", role: "radiogroup", "aria-label": label },
       ...opts.map(([v, text]) => {
         const b = h("button", { type: "button", role: "radio", "aria-checked": String(v === value), class: v === value ? "on" : "", text,
@@ -262,6 +324,8 @@
     const authBox = h("div", { class: "upform" });
     const fieldBox = h("div", { class: "upform" });
     const fieldsBox = field(t("upFields"), area(q, "fields", "category=scan"), t("upFieldsHint")); // form only
+    const headersArea = area(q, "headers", "X-Api-Key: …");
+    headersArea.addEventListener("input", () => { secretOk.hidden = !hasSecret(); });
     const httpBox = h("div", { class: "upform" },
       field(t("upHttpUrl"), text(q, "url", { type: "url", inputmode: "url", placeholder: "https://" }), t("upHttpUrlHint")),
       h("div", { class: "upfield" }, h("span", { class: "setlabel", text: t("upMethod") }), seg(t("upMethod"), q.method, [["POST", "POST"], ["PUT", "PUT"], ["PATCH", "PATCH"]], (v) => { q.method = v; })),
@@ -270,7 +334,7 @@
       h("div", { class: "upfield" }, h("span", { class: "setlabel", text: t("upBody") }), seg(t("upBody"), q.body, [["file", t("upBodyFile")], ["form", t("upBodyForm")], ["json", "JSON"]], (v) => { q.body = v; paint(); })),
       fieldBox,
       h("details", { class: "upmore" }, h("summary", { text: t("upMore") }),
-        field(t("upHeaders"), area(q, "headers", "X-Api-Key: …")),
+        field(t("upHeaders"), headersArea),
         fieldsBox));
     const authParts = { basic: [field(t("upUser"), text(q, "user")), secret(q, "pass", t("upPass"))], bearer: [secret(q, "token", t("upToken"))] };
     // JSON: the template, its placeholders a tap away, checked as it is typed
@@ -292,7 +356,7 @@
     const result = h("p", { class: "uptest muted", hidden: true });
     const testBtn = h("button", { class: "btn tonal", type: "button", onclick: () => test() }, icon("refresh"), h("span"));
     const cors = h("small", { class: "muted", text: t("upCors", { origin: location.origin }) });
-    const hasSecret = () => c.target !== "off" && SECRETS[c.target].some((f) => (c.target === "http" ? (f === "token" ? q.auth === "bearer" : q.auth === "basic") : true) && !!c[c.target][f]);
+    const hasSecret = () => c.target !== "off" && SECRETS[c.target].some((f) => (c.target === "http" ? ({ token: q.auth === "bearer", pass: q.auth === "basic", headers: true })[f] : true) && !!c[c.target][f]);
     function paint() {
       const on = c.target !== "off";
       davBox.hidden = c.target !== "webdav";
@@ -310,11 +374,9 @@
       result.hidden = false; result.classList.remove("err"); result.textContent = t("upTesting");
       if (!/^https:\/\//i.test(c[k].url.trim())) { result.textContent = t("upNeedHttps"); result.classList.add("err"); return; }
       try {
-        // with the secrets as typed (sealed only on saving)
-        const plain = { ...c[k] };
-        for (const f of SECRETS[k]) plain[f] = await seal(plain[f]);
+        const plain = c[k]; // with the secrets as typed
         if (k === "webdav") {
-          const r = await request("PROPFIND", davBase(plain), { headers: { ...(await davAuth(plain)), Depth: "0" }, timeout: 20000 });
+          const r = await request("PROPFIND", davBase(plain), { headers: { ...davAuth(plain), Depth: "0" }, timeout: 20000, again: true });
           if (!(ok2xx(r) || r.status === 207)) throw failure(t, r);
           result.textContent = t("upTestOk");
         } else {
@@ -330,6 +392,7 @@
       seg(t("upTitle"), c.target, [["off", t("upOff")], ["webdav", "WebDAV"], ["http", "HTTP"]], (v) => { c.target = v; note.hidden = true; result.hidden = true; paint(); }),
       davBox, httpBox, consent, secretOk, note, testBtn, result, cors);
     paint();
+    if (lost.length) { note.textContent = t("errSecret"); note.hidden = false; }
     const valid = () => {
       if (c.target === "off") return true;
       const why = !/^https:\/\//i.test(c[c.target].url.trim()) ? t("upNeedHttps")
@@ -341,7 +404,8 @@
     const v = await modal({ title: t("upTitle"), body, size: "l", wide: true, buttons: [{ label: t("upSave"), kind: "primary", value: true, validate: valid }, { label: t("upDiscard"), value: false }] });
     if (!v) return false;
     if (!hasSecret()) c.secretOk = false;
-    for (const k of ["webdav", "http"]) for (const f of SECRETS[k]) c[k][f] = await seal(c[k][f]);
+    for (const k of ["webdav", "http"]) for (const f of SECRETS[k]) c[k][f] = !c[k][f] && lost.some(([a, b]) => a === k && b === f) ? stored[k][f] : await seal(c[k][f]);
+    c.v = 2;
     window.Store.set("upload", c);
     return true;
   }

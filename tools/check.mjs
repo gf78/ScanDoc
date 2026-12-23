@@ -207,7 +207,84 @@ try {
   }
   await cmd("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1.5, mobile: true });
 
-  // 5. nothing but our own origin (blob: and data: stay on the device)
+  // 5. what once went wrong: pages lost or mixed up
+  // plain test photos, told apart by the colour of a box; no text to read
+  await js("localStorage.setItem('scandoc.ocr', 'false'); localStorage.setItem('scandoc.autoRotate', 'false'); localStorage.setItem('scandoc.review', 'false'); true");
+  const lib = `window.__t = {
+    photo: async (col) => { const c = document.createElement("canvas"); c.width = 1000; c.height = 1400; const g = c.getContext("2d"); g.fillStyle = "#5a3a20"; g.fillRect(0, 0, 1000, 1400); g.fillStyle = "#fff"; g.fillRect(120, 140, 760, 1075); g.fillStyle = col; g.fillRect(400, 500, 200, 300); return new File([await new Promise((r) => c.toBlob(r, "image/jpeg", 0.95))], "p.jpg", { type: "image/jpeg" }); },
+    add: async (...cols) => { const dt = new DataTransfer(); for (const c of cols) dt.items.add(await __t.photo(c)); const i = document.querySelector("input[type=file][multiple]"); i.files = dt.files; i.dispatchEvent(new Event("change")); return true; },
+    colours: async () => { const out = []; for (const im of document.querySelectorAll(".pages .thumb img")) { await im.decode(); const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext("2d"); g.drawImage(im, 0, 0); const d = g.getImageData(c.width / 2 | 0, c.height / 2 | 0, 1, 1).data; out.push(d[0] > d[2] + 50 ? "red" : d[2] > d[0] + 50 ? "blue" : "?"); } return out.join(); },
+    n: () => document.querySelectorAll(".pages .thumb").length,
+    tool: (i) => document.querySelectorAll(".pages .tools .tool")[i].click(),
+    thumb: (i) => document.querySelectorAll(".pages .thumb")[i].click(),
+  }; true`;
+  const fresh = async () => { await go(BASE); await js(lib); };
+  const resume = async (n, what) => { await fresh(); await until("!!document.querySelector('.resopen')", 5000, what + ": nothing to continue"); await js("document.querySelector('.resopen').click(), true"); await until("__t.n() > 0", 5000, what); const got = await js("__t.n()"); if (got !== n) fail(what + ": " + got + " of " + n + " pages"); };
+  await js("document.querySelector('.pages .topbar .ibtn[aria-label=\"" + (LANG === "de" ? "Dokument verwerfen" : "Discard document") + "\"]').click(), true");
+  await sleep(600);
+  await fresh();
+  await js("__t.add('#e00000', '#0000e0')");
+  await until("__t.n() === 2", 30000, "two plain pages");
+  await sleep(600);
+  await js("__t.tool(3), true"); // delete the second page, and take it back
+  await sleep(900);
+  if (await js("__t.n()") !== 1) fail("page not deleted");
+  await js("document.querySelector('.toastbtn').click(), true");
+  await sleep(900);
+  await resume(2, "undo of a deleted page");
+  ok("a page taken back is still there after a reload");
+  for (const ms of [0, 5, 10, 15, 20, 25, 30, 40, 60]) { // two pages turned almost at once
+    await js("(async () => { __t.thumb(1); __t.tool(2); await new Promise((r) => setTimeout(r, 1200)); __t.thumb(0); __t.tool(2); await new Promise((r) => setTimeout(r, " + ms + ")); __t.thumb(1); __t.tool(2); return true; })()");
+    await sleep(1500);
+    const c = await js("__t.colours()");
+    if (c !== "red,blue") fail("pages mixed up after " + ms + " ms: " + c);
+  }
+  ok("pages turned at once keep their own picture");
+  { // turned and saved at once: the PDF has the page as turned (18 turns above: upside down, now sideways)
+    for (const f of readdirSync(dl)) rmSync(join(dl, f));
+    await js("__t.thumb(0), __t.tool(2), document.querySelectorAll('.pages .row2 .btn')[0].click(), true");
+    let pdf2;
+    for (let i = 0; i < 60 && !pdf2; i++) { await sleep(500); pdf2 = readdirSync(dl).find((f) => f.endsWith(".pdf")); }
+    if (!pdf2) fail("no second PDF");
+    const box = [...readFileSync(join(dl, pdf2)).toString("latin1").matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map((m) => +m[1] > +m[2]);
+    const shown = await js("[...document.querySelectorAll('.pages .thumb img')].map((i) => i.naturalWidth > i.naturalHeight)");
+    if (JSON.stringify(box) !== JSON.stringify(shown)) fail("PDF not as shown: " + box + " / " + shown);
+    ok("a page turned right before saving is turned in the PDF");
+  }
+  await until("!!document.querySelector('.donebox')", 10000, "done sheet 2");
+  await js("[...document.querySelectorAll('.sheetbtns .btn')].find((b) => b.textContent === '" + (LANG === "de" ? "Weiter bearbeiten" : "Keep editing") + "').click(), true");
+  await sleep(700);
+  await resume(2, "keep editing after saving");
+  ok("a document kept for editing is still there after a reload");
+  { // a second tab: a document of its own, and the first one stays whole
+    const { targetId: t2 } = await send("Target.createTarget", { url: "about:blank" });
+    const { sessionId: S2 } = await send("Target.attachToTarget", { targetId: t2, flatten: true });
+    const js2 = async (expr) => { const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, S2); if (r.exceptionDetails) throw new Error("tab 2: " + r.exceptionDetails.text); return r.result.value; };
+    const until2 = async (expr, what) => { for (let i = 0; i < 80; i++) { if (await js2(expr).catch(() => false)) return; await sleep(250); } fail("timeout, tab 2: " + what); };
+    await send("Page.navigate", { url: BASE }, S2);
+    await until2("!!document.querySelector('.home .hero')", "start");
+    if (await js2("!!document.querySelector('.resopen')")) fail("tab 2 opened the document of tab 1");
+    await js2(lib); await js2("__t.add('#0000e0')");
+    await until2("__t.n() === 1", "a page");
+    await sleep(900);
+    await send("Target.closeTarget", { targetId: t2 });
+    await resume(2, "document of tab 1 after work in tab 2");
+    ok("two tabs keep their documents apart");
+  }
+  { // a web page named .pdf, sent to the app: not shown
+    await js("(async () => { const c = await caches.open('inbox'); await c.put('/inbox/0', new Response('<h1>FAKE</h1>', { headers: { 'Content-Type': 'text/html', 'X-Name': 'invoice.pdf' } })); return true; })()");
+    await go(BASE + "?shared=1");
+    await until("!!document.querySelector('.toast.err')", 5000, "note about a broken PDF");
+    if (await js("!!document.querySelector('.preview')")) fail("a web page was shown as a PDF");
+    ok("a web page named .pdf is refused");
+  }
+  { // not inside another page
+    const inside = await js("(async () => { const f = document.createElement('iframe'); f.src = '" + BASE + "'; f.style.display = 'none'; document.body.append(f); await new Promise((r) => setTimeout(r, 2000)); let n = 0; try { n = f.contentDocument.querySelectorAll('.home').length; } catch { /* blocked */ } f.remove(); return n; })()");
+    if (inside) fail("the app runs inside a frame");
+    ok("does not run inside a frame");
+  }
+
+  // 6. nothing but our own origin (blob: and data: stay on the device)
   // (chrome:// and extensions are the browser's own pages, not the app's)
   const foreign = [...urls].filter((u) => !u.startsWith(origin + "/") && !/^(blob|data|chrome|chrome-extension|devtools):/.test(u));
   if (foreign.length) fail("requests to other origins:\n  " + foreign.join("\n  "));

@@ -14,7 +14,7 @@
   const simd = () => { try { return WebAssembly.validate(SIMD_TEST); } catch { return false; } };
   const coreFile = () => base() + "core/" + (simd() ? "tesseract-core-simd-lstm.wasm.js" : "tesseract-core-lstm.wasm.js");
 
-  let worker = null, starting = null, idleT = 0, chain = Promise.resolve(), onLog = null;
+  let worker = null, starting = null, beat = null, idleT = 0, chain = Promise.resolve(), onLog = null;
   async function getWorker() {
     clearTimeout(idleT);
     if (worker) return worker;
@@ -27,9 +27,14 @@
         workerBlobURL: false, // a blob: worker would need a looser CSP
         cacheMethod: "none", // the service worker keeps the files offline
         gzip: true,
-        logger: (m) => { if (onLog) onLog(m); },
+        logger: (m) => { if (beat) beat(); if (onLog) onLog(m); },
         errorHandler: () => {},
-      }).then((w) => { worker = w; return w; }, (e) => { starting = null; throw e; });
+      }).then((w) => {
+        if (starting !== mine) { w.terminate(); throw new Error("ocr_stopped"); } // given up meanwhile
+        worker = w;
+        return w;
+      }, (e) => { if (starting === mine) starting = null; throw e; });
+      const mine = starting;
     }
     return starting;
   }
@@ -40,6 +45,28 @@
       worker = null; starting = null;
       if (w) try { await w.terminate(); } catch { /* */ }
     }, 60000);
+  }
+
+  // A worker that no longer answers (the system may end it for its memory)
+  // must not hold up the pages after it, and the PDF: without any sign of
+  // life for 90 s it is given up, and the next page starts a new one.
+  // Counted in ticks, so a phone that was asleep does not count
+  const TICK = 5000, TICKS = 18;
+  function inTime(job) {
+    return new Promise((ok, fail) => {
+      let n = 0;
+      beat = () => { n = 0; };
+      const tick = setInterval(() => {
+        if (++n < TICKS) return;
+        const w = worker;
+        worker = null; starting = null;
+        end();
+        if (w) try { Promise.resolve(w.terminate()).catch(() => {}); } catch { /* */ }
+        fail(new Error("ocr_timeout"));
+      }, TICK);
+      const end = () => { clearInterval(tick); beat = null; };
+      job().then((r) => { end(); ok(r); }, (e) => { end(); fail(e); });
+    });
   }
 
   // the page's picture as Tesseract reads it (scan.js: JPEG or PBM); a
@@ -67,9 +94,11 @@
         else if (/loading|initializ/i.test(m.status || "")) onProgress(0.15 * (m.progress || 0));
       };
       try {
-        const w = await getWorker();
-        await w.setParameters({ user_defined_dpi: String(dpi), preserve_interword_spaces: "1" });
-        const r = await w.recognize(img, {}, { text: false, blocks: true });
+        const r = await inTime(async () => {
+          const w = await getWorker();
+          await w.setParameters({ user_defined_dpi: String(dpi), preserve_interword_spaces: "1" });
+          return w.recognize(img, {}, { text: false, blocks: true });
+        });
         return { ...toLines(r.data), w: fw, h: fh, dpi };
       } finally { onLog = null; idle(); }
     });
@@ -119,8 +148,11 @@
       const bm = await createImageBitmap(blob);
       const k1 = Math.min(1, 1000 / Math.max(bm.width, bm.height)); // small: quick
       try {
-        const w = await getWorker();
-        await w.setParameters({ user_defined_dpi: "110" });
+        const w = await inTime(async () => {
+          const x = await getWorker();
+          await x.setParameters({ user_defined_dpi: "110" });
+          return x;
+        });
         const score = [0, 0, 0, 0];
         const read = async (k) => {
           const turned = k % 2 === 1, bw = Math.round(bm.width * k1), bh = Math.round(bm.height * k1), c = document.createElement("canvas");
@@ -128,7 +160,7 @@
           const g = c.getContext("2d");
           g.translate(c.width / 2, c.height / 2); g.rotate(k * Math.PI / 2); g.drawImage(bm, -bw / 2, -bh / 2, bw, bh);
           const img = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.9));
-          const r = await w.recognize(img, {}, { text: false, blocks: true });
+          const r = await inTime(() => w.recognize(img, {}, { text: false, blocks: true }));
           return (score[k] = quality(r.data).good);
         };
         if (await read(0) >= 25) return 0; // plainly upright

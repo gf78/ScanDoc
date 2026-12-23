@@ -1,8 +1,12 @@
-// Updates the self-hosted OCR files in vendor/tesseract from the npm
+// Fetches the self-hosted third-party files in public/vendor from the npm
 // registry (dev machine only; the app never loads anything from there).
-// Each package is checked against the registry's sha512 integrity.
-//   node tools/update-vendor.mjs            the newest versions
-//   node tools/update-vendor.mjs 7.0.0      a given tesseract.js version
+// Versions and sha512 hashes are pinned in tools/vendor-lock.json: a package
+// that does not match is refused, also if the registry says otherwise.
+//   node tools/update-vendor.mjs                      the pinned versions again
+//   node tools/update-vendor.mjs --small-only         only QR code and PDF.js
+//   node tools/update-vendor.mjs --accept pdfjs-dist@6.6.0 [name@version …]
+//     pins other versions: read their release notes first, then review the
+//     changes to vendor-lock.json and public/vendor before committing
 // Then: node tools/hash.mjs, test, commit.
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -21,12 +25,13 @@ const LANGS = { deu: "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2
 const TESSDATA = "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/";
 
 const meta = async (name) => { const r = await fetch(REG + name.replace("/", "%2f")); if (!r.ok) throw new Error(name + ": " + r.status); return r.json(); };
-// the highest version with the same major as a "^x.y.z" range
-const pick = (m, range) => {
-  if (!range) return m["dist-tags"].latest;
-  const major = range.replace(/^[\^~]/, "").split(".")[0];
-  return Object.keys(m.versions).filter((v) => !v.includes("-") && v.split(".")[0] === major)
-    .sort((a, b) => a.split(".").map(Number).reduce((s, x, i) => s || x - b.split(".").map(Number)[i], 0)).pop();
+const lockFile = join(root, "tools", "vendor-lock.json"), lock = JSON.parse(readFileSync(lockFile, "utf8"));
+const accept = new Map(process.argv.slice(process.argv.includes("--accept") ? process.argv.indexOf("--accept") + 1 : Infinity).filter((a) => !a.startsWith("--")).map((a) => { const i = a.lastIndexOf("@"); return [a.slice(0, i), a.slice(i + 1)]; }));
+for (const [name, v] of accept) if (!lock[name] || !/^\d+\.\d+\.\d+$/.test(v)) throw new Error("not a pinned package with a version: " + name + "@" + v);
+const version = (m) => {
+  const v = accept.get(m.name) || lock[m.name].version;
+  if (!m.versions[v]) throw new Error("no such version: " + m.name + "@" + v);
+  return v;
 };
 const info = (m, v, note) => {
   const p = m.versions[v], lic = typeof p.license === "string" ? p.license : (p.license && p.license.type) || "see package";
@@ -37,8 +42,9 @@ async function tarball(m, version) {
   const d = m.versions[version].dist, r = await fetch(d.tarball);
   if (!r.ok) throw new Error(d.tarball + ": " + r.status);
   const buf = Buffer.from(await r.arrayBuffer());
-  const [alg, want] = d.integrity.split("-");
-  if (createHash(alg).update(buf).digest("base64") !== want) throw new Error("integrity mismatch: " + d.tarball);
+  const got = "sha512-" + createHash("sha512").update(buf).digest("base64");
+  if (got !== (accept.has(m.name) ? d.integrity : lock[m.name].integrity)) throw new Error("integrity mismatch: " + d.tarball);
+  lock[m.name] = { version, integrity: got }; // written at the end, when everything fits
   return untar(gunzipSync(buf));
 }
 // a minimal tar reader: { "package/path": Buffer }
@@ -54,22 +60,21 @@ function untar(b) {
   return files;
 }
 const put = (rel, data) => { const p = join(vendor, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, data); console.log("  " + rel + " (" + Math.round(data.length / 1024) + " KB)"); };
+const saveLock = () => writeFileSync(lockFile, JSON.stringify(lock, null, 2) + "\n");
 const need = (files, p) => { if (!files[p]) throw new Error("missing in package: " + p); return files[p]; };
 
-const tjM = await meta("tesseract.js");
-const tjV = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : tjM["dist-tags"].latest;
-const coreRange = tjM.versions[tjV].dependencies["tesseract.js-core"];
-const coreM = await meta("tesseract.js-core"), coreV = pick(coreM, coreRange);
-console.log("tesseract.js " + tjV + ", tesseract.js-core " + coreV + " (" + coreRange + ")");
+const tjM = await meta("tesseract.js"), tjV = version(tjM);
+const coreM = await meta("tesseract.js-core"), coreV = version(coreM);
+console.log("tesseract.js " + tjV + ", tesseract.js-core " + coreV + " (it asks for " + tjM.versions[tjV].dependencies["tesseract.js-core"] + ")");
 
 // the QR code on the desktop start screen (one small file, MIT)
-const qrM = await meta("qrcode-generator"), qrV = qrM["dist-tags"].latest, qr = await tarball(qrM, qrV);
+const qrM = await meta("qrcode-generator"), qrV = version(qrM), qr = await tarball(qrM, qrV);
 const qrDir = join(web, "vendor", "qrcode");
 mkdirSync(qrDir, { recursive: true });
 writeFileSync(join(qrDir, "qrcode.js"), need(qr, "package/dist/qrcode.js"));
 console.log("  qrcode-generator " + qrV);
 // pdf.js: shows PDFs where the browser has no viewer of its own (Android)
-const pdfM = await meta("pdfjs-dist"), pdfV = pdfM["dist-tags"].latest, pdfT = await tarball(pdfM, pdfV);
+const pdfM = await meta("pdfjs-dist"), pdfV = version(pdfM), pdfT = await tarball(pdfM, pdfV);
 const pdfDir = join(web, "vendor", "pdfjs");
 rmSync(pdfDir, { recursive: true, force: true });
 mkdirSync(pdfDir, { recursive: true });
@@ -81,14 +86,14 @@ console.log("  pdfjs-dist " + pdfV);
 if (process.argv.includes("--qr-only") || process.argv.includes("--small-only")) {
   const old = JSON.parse(readFileSync(join(web, "vendor", "VERSIONS.json"), "utf8"));
   writeFileSync(join(web, "vendor", "VERSIONS.json"), JSON.stringify({ ...old, "qrcode-generator": info(qrM, qrV), "pdfjs-dist": info(pdfM, pdfV) }, null, 2) + "\n");
+  saveLock();
   execFileSync(process.execPath, [join(root, "tools", "hash.mjs")], { stdio: "inherit" });
   process.exit(0);
 }
+const tj = await tarball(tjM, tjV), core = await tarball(coreM, coreV);
 rmSync(vendor, { recursive: true, force: true });
-const tj = await tarball(tjM, tjV);
 put("tesseract.min.js", need(tj, "package/dist/tesseract.min.js"));
 put("worker.min.js", need(tj, "package/dist/worker.min.js"));
-const core = await tarball(coreM, coreV);
 for (const f of ["tesseract-core-simd-lstm.wasm.js", "tesseract-core-lstm.wasm.js"]) put("core/" + f, need(core, "package/" + f));
 const versions = { "tesseract.js": info(tjM, tjV), "tesseract.js-core": info(coreM, coreV), "qrcode-generator": info(qrM, qrV), "pdfjs-dist": info(pdfM, pdfV) };
 for (const [l, sha] of Object.entries(LANGS)) {
@@ -100,5 +105,6 @@ for (const [l, sha] of Object.entries(LANGS)) {
 }
 versions.tessdata_fast = { version: "4.1.0 (deu, eng)", license: "Apache-2.0", homepage: "https://github.com/tesseract-ocr/tessdata_fast" };
 writeFileSync(join(web, "vendor", "VERSIONS.json"), JSON.stringify(versions, null, 2) + "\n");
+saveLock();
 execFileSync(process.execPath, [join(root, "tools", "hash.mjs")], { stdio: "inherit" });
 console.log("Done. Test OCR in the app, check LICENSES/THIRD_PARTY.md, then commit.");
