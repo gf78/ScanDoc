@@ -27,7 +27,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const prof = mkdtempSync(join(tmpdir(), "scandoc-check-")), dl = join(prof, "downloads");
 mkdirSync(dl);
 const port = 9300 + Math.floor(Math.random() * 500);
-const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=" + port, "--user-data-dir=" + prof, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "about:blank"], { stdio: "ignore" });
+let chrome, said = "";
+const start = (...more) => {
+  chrome = spawn(CHROME, [...more, "--headless=new", "--remote-debugging-port=" + port, "--user-data-dir=" + prof, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  chrome.stderr.on("data", (d) => { said = (said + d).slice(-2000); });
+  chrome.on("error", (e) => { said += e.message; });
+};
+start();
 let ws, id = 0;
 const pending = new Map(), handlers = [];
 const fail = (m) => { throw new Error(m); };
@@ -35,7 +41,18 @@ function cleanup(code) { try { ws && ws.close(); } catch { /* */ } chrome.kill()
 const send = (method, params = {}, sessionId) => new Promise((ok, no) => { const i = ++id; pending.set(i, { ok, no, method }); ws.send(JSON.stringify({ id: i, method, params, sessionId })); });
 try {
   let ver;
-  for (let i = 0; i < 50 && !ver; i++) { try { ver = await (await fetch("http://127.0.0.1:" + port + "/json/version")).json(); } catch { await sleep(200); } }
+  // the first start on a fresh CI machine can take long
+  for (const t0 = Date.now(); !ver && Date.now() - t0 < 60000;) {
+    try { ver = await (await fetch("http://127.0.0.1:" + port + "/json/version")).json(); } catch { await sleep(200); }
+    if (ver || (chrome.exitCode == null && !chrome.signalCode)) continue;
+    // it ended: some CI machines do not allow Chrome's own sandbox. Only
+    // there, on a throwaway machine that opens nothing but our own page
+    if (!process.env.CI || chrome.spawnargs.includes("--no-sandbox")) break;
+    console.log("Chrome ended (" + (chrome.exitCode ?? chrome.signalCode) + "), again without its sandbox: " + said.trim().slice(-500));
+    said = "";
+    start("--no-sandbox");
+  }
+  if (!ver) fail("Chrome does not answer: " + (said.trim() || "no message"));
   ws = new WebSocket(ver.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener("open", r));
   ws.addEventListener("message", (ev) => {
@@ -219,23 +236,24 @@ try {
     thumb: (i) => document.querySelectorAll(".pages .thumb")[i].click(),
   }; true`;
   const fresh = async () => { await go(BASE); await js(lib); };
+  const settled = async () => { await sleep(100); await until("App.Making.n === 0", 30000, "pages made"); await sleep(700); }; // made and stored
   const resume = async (n, what) => { await fresh(); await until("!!document.querySelector('.resopen')", 5000, what + ": nothing to continue"); await js("document.querySelector('.resopen').click(), true"); await until("__t.n() > 0", 5000, what); const got = await js("__t.n()"); if (got !== n) fail(what + ": " + got + " of " + n + " pages"); };
   await js("document.querySelector('.pages .topbar .ibtn[aria-label=\"" + (LANG === "de" ? "Dokument verwerfen" : "Discard document") + "\"]').click(), true");
   await sleep(600);
   await fresh();
   await js("__t.add('#e00000', '#0000e0')");
   await until("__t.n() === 2", 30000, "two plain pages");
-  await sleep(600);
+  await settled();
   await js("__t.tool(3), true"); // delete the second page, and take it back
   await sleep(900);
   if (await js("__t.n()") !== 1) fail("page not deleted");
   await js("document.querySelector('.toastbtn').click(), true");
-  await sleep(900);
+  await settled();
   await resume(2, "undo of a deleted page");
   ok("a page taken back is still there after a reload");
   for (const ms of [0, 5, 10, 15, 20, 25, 30, 40, 60]) { // two pages turned almost at once
-    await js("(async () => { __t.thumb(1); __t.tool(2); await new Promise((r) => setTimeout(r, 1200)); __t.thumb(0); __t.tool(2); await new Promise((r) => setTimeout(r, " + ms + ")); __t.thumb(1); __t.tool(2); return true; })()");
-    await sleep(1500);
+    await js("(async () => { __t.thumb(1); __t.tool(2); do await new Promise((r) => setTimeout(r, 300)); while (App.Making.n); __t.thumb(0); __t.tool(2); await new Promise((r) => setTimeout(r, " + ms + ")); __t.thumb(1); __t.tool(2); return true; })()");
+    await settled();
     const c = await js("__t.colours()");
     if (c !== "red,blue") fail("pages mixed up after " + ms + " ms: " + c);
   }
@@ -265,7 +283,7 @@ try {
     await until2("!!document.querySelector('.home .hero')", "start");
     if (await js2("!!document.querySelector('.resopen')")) fail("tab 2 opened the document of tab 1");
     await js2(lib); await js2("__t.add('#0000e0')");
-    await until2("__t.n() === 1", "a page");
+    await until2("__t.n() === 1 && App.Making.n === 0", "a page");
     await sleep(900);
     await send("Target.closeTarget", { targetId: t2 });
     await resume(2, "document of tab 1 after work in tab 2");
