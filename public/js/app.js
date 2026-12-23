@@ -8,13 +8,13 @@
   const App = window.App;
   const {
     Making, busy, t, pagesMade, Doc, S, ocrStart, ocrPending, Ocr, pagesView, nextFrame,
-    docName, Scan, LANG, lastNo, toast, layerClose, h, ibtn, icon, layerOpen, modal,
+    docName, Scan, LANG, lastNo, toast, layerClose, h, ibtn, icon, layerOpen, navIdle, toFirstEntry, modal,
     pageFile, docExported, pagesAsImages, saveDoc, clearDoc, Cam, pages, bitmap,
     wholePhoto, editCorners, newId, newLook, renderPage, cleanName, fillName, NAME_DEF,
     applyPaper, LOOKS, PHONE, applyTheme, storeAll, app, camera, urls, storePage,
     setHTML, layers, Busy, TT, PROFILE, SHARED,
   } = App;
-  const VERSION = "1.2.0";
+  const VERSION = "1.2.1";
 
   // ------------------------------------------------------------ PDF, save, share
   const canShare = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };
@@ -692,7 +692,7 @@
   // a new version waits until nothing is open (no camera, dialog, undo or
   // work under way; the app may be hidden by a share sheet or file picker):
   // checked every few seconds
-  const idleNow = () => !(document.hidden || layers.length || Busy.el || Cam.view || Making.n || document.querySelector(".toastbtn"));
+  const idleNow = () => !(document.hidden || layers.length || !navIdle() || Busy.el || Cam.view || Making.n || document.querySelector(".toastbtn"));
   async function reloadIfIdle() {
     if (!Upd.pending || Upd.busy || Date.now() < (Upd.wait || 0) || !idleNow()) return;
     Upd.busy = true;
@@ -700,7 +700,23 @@
     try { if (!(await storeAll())) { Upd.wait = Date.now() + 60000; return; } } finally { Upd.busy = false; }
     if (!idleNow()) return;
     Upd.pending = false;
+    try { sessionStorage.setItem("scandoc.updated", "1"); } catch { /* private mode: no note */ }
     location.reload();
+  }
+  // after that reload: say why the app has just started again
+  function updateNote() {
+    try {
+      let is = sessionStorage.getItem("scandoc.updated");
+      sessionStorage.removeItem("scandoc.updated");
+      // 1.2.0 and before left no mark: a reload, not the first visit, and no
+      // version noted yet
+      if (localStorage.getItem("scandoc.version") == null) {
+        const nav = performance.getEntriesByType("navigation")[0];
+        is = is || (nav && nav.type === "reload" && navigator.serviceWorker && navigator.serviceWorker.controller);
+        localStorage.setItem("scandoc.version", JSON.stringify(VERSION));
+      }
+      if (is) toast(t("updated", { v: VERSION }), "", 7000);
+    } catch { /* private mode */ }
   }
   function serviceWorker() {
     if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
@@ -738,6 +754,7 @@
     document.body.append(h("div", { class: "turnback", role: "alert" }, h("span", { class: "turnic", html: ICONS.phone }), h("p", { text: t("turnPhone") })));
   }
   async function boot() {
+    await toFirstEntry();
     const saved = await Store.load();
     if (saved && saved.pages.length) {
       Doc.name = saved.name;
@@ -765,6 +782,7 @@
     if ("launchQueue" in window) window.launchQueue.setConsumer(async (p) => {
       if (p.files && p.files.length) takeFiles(await Promise.all(p.files.map((x) => x.getFile())));
     });
+    updateNote();
     serviceWorker();
     // pages kept until saved: ask the browser not to clear them under pressure
     if (navigator.storage && navigator.storage.persist && Doc.pages.length) navigator.storage.persist().catch(() => {});

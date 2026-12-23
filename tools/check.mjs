@@ -296,6 +296,38 @@ try {
     if (await js("!!document.querySelector('.preview')")) fail("a web page was shown as a PDF");
     ok("a web page named .pdf is refused");
   }
+  { // after an update the app says why it started again, once
+    const noted = "[...document.querySelectorAll('.toast')].some((e) => e.textContent.includes('Update') || e.textContent.includes('update'))";
+    await go(BASE);
+    if (await js(noted)) fail("note about an update without one");
+    await js("sessionStorage.setItem('scandoc.updated', '1'), true");
+    await go(BASE);
+    await until(noted, 5000, "note about the update");
+    await go(BASE);
+    await sleep(300);
+    if (await js(noted)) fail("note about the update shown twice");
+    ok("says after an update why it started again");
+  }
+  { // the start screen is in the history once, also after a reload with a sheet open
+    const depth = async () => { const x = await cmd("Page.getNavigationHistory"); return x.currentIndex; };
+    await go(BASE);
+    const at = await depth();
+    await js("App.settings(), true"); await sleep(500);
+    if (await depth() !== at + 1) fail("a sheet has no entry for Back");
+    await js("window.__old = 1, setTimeout(() => location.reload(), 50), true");
+    await until("window.__old === undefined && !!document.querySelector('.home')", 20000, "start screen after a reload");
+    await sleep(500);
+    if (await depth() !== at) fail("start screen twice in the history after a reload");
+    // an update just as a sheet closes: starts again all the same, once in the history
+    await js("App.settings(), true"); await sleep(500);
+    await js("window.__old = 1, setTimeout(() => { App.layers.at(-1)(); navigator.serviceWorker.dispatchEvent(new Event('controllerchange')); }, 0), true");
+    await until("window.__old === undefined && !!document.querySelector('.home')", 20000, "start again after an update");
+    await sleep(500);
+    if (await depth() !== at) fail("start screen twice in the history after an update");
+    await js("history.forward(), true"); await sleep(800);
+    if (await depth() !== at) fail("forward leads to a second start screen");
+    ok("the start screen is in the history only once");
+  }
   { // not inside another page
     const inside = await js("(async () => { const f = document.createElement('iframe'); f.src = '" + BASE + "'; f.style.display = 'none'; document.body.append(f); await new Promise((r) => setTimeout(r, 2000)); let n = 0; try { n = f.contentDocument.querySelectorAll('.home').length; } catch { /* blocked */ } f.remove(); return n; })()");
     if (inside) fail("the app runs inside a frame");

@@ -109,11 +109,29 @@
   // would leave the app)
   const layers = [];
   let backN = 0, pushN = 0, moving = false, flushT = 0;
+  const depth = () => (history.state && history.state.layer) || 0; // of the entry we are on; 0: the app itself
+  const entry = () => history.pushState({ layer: depth() + 1 }, "");
+  // no step in the history under way (a reload would get in its way)
+  const navIdle = () => !(moving || flushT || backN || pushN || depth());
+  // After a reload with a layer open (by hand, a new language) the page
+  // starts on that layer's entry, with the start screen's own below it: back
+  // to that one first, or the start screen would be there twice
+  async function toFirstEntry() {
+    for (let i = 0; i < 5 && depth(); i++) {
+      const there = await new Promise((ok) => {
+        const tm = setTimeout(() => ok(false), 1000);
+        addEventListener("popstate", () => { clearTimeout(tm); ok(true); }, { once: true });
+        moving = true;
+        history.go(-depth());
+      });
+      if (!there) { moving = false; history.replaceState(null, ""); }
+    }
+  }
   function flush() {
     flushT = 0;
     if (moving) return;
     if (backN) { moving = true; const n = backN; backN = 0; history.go(-n); return; }
-    for (; pushN; pushN--) history.pushState({ layer: layers.length }, "");
+    for (; pushN; pushN--) entry();
   }
   const later = () => { if (!flushT) flushT = setTimeout(flush, 0); };
   // the system bar (status bar of the installed app): black over the camera
@@ -134,7 +152,7 @@
     layers.push(onBack);
     if (backN) backN--; // keep the entry that was about to go
     else if (moving || flushT) { pushN++; later(); }
-    else history.pushState({ layer: layers.length }, "");
+    else entry();
   }
   function layerClose(onBack) {
     bar();
@@ -147,6 +165,8 @@
   }
   addEventListener("popstate", () => {
     if (moving) { moving = false; flush(); return; } // our own steps back
+    // forward, to a layer closed long ago: there is nothing there any more
+    if (depth() > layers.length) { moving = true; history.go(layers.length - depth()); return; }
     const f = layers.pop();
     if (f) f();
     setTimeout(App.reloadIfIdle, 300);
@@ -369,7 +389,7 @@
 
   Object.assign(App, {
     S, toast, t, Scan, TT, nextFrame, h, PHONE, modal, busy, icon, layerClose, ibtn,
-    layerOpen, setHTML, LANG, newLook, applyPaper, applyTheme, app, layers, Busy,
+    layerOpen, navIdle, toFirstEntry, setHTML, LANG, newLook, applyPaper, applyTheme, app, layers, Busy,
     PROFILE, SHARED,
   });
 })();
