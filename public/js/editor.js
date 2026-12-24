@@ -27,7 +27,8 @@
       const handles = [0, 1, 2, 3].map((i) => h("div", { class: "edh", "data-i": i, role: "slider", tabindex: "0", "aria-label": t("corner", { n: i + 1 }) }, h("i")));
       const lens = h("canvas", { class: "edlens", width: 300, height: 300, hidden: true });
       const stage = h("div", { class: "edstage" }, pic, svg, ...handles, lens);
-      const hint = h("span", { class: "edhint" });
+      const hint = h("span", { class: "edhint", role: "status" });
+      if (opt.n > 1) hint.classList.add("long");
       const sayHint = (k) => { hint.textContent = (opt.n > 1 ? t("photoOf", { i: opt.i + 1, c: opt.n }) + " · " : "") + t(k); };
       sayHint(old ? "cornersHint" : found ? "pageFound" : "pageNotFound");
       // the view: photo point p shows at mid + s·R(rot)·(p − c)
@@ -59,6 +60,8 @@
       shade.setAttribute("class", "shade"); shade.setAttribute("fill-rule", "evenodd"); edge.setAttribute("class", "edge");
       svg.append(shade, edge);
       function draw() {
+        // for screen readers: where each corner stands, in % of the photo
+        handles.forEach((el, i) => { const [x, y] = [q[i][0] / W * 100, q[i][1] / H * 100].map(Math.round); el.setAttribute("aria-valuenow", x); el.setAttribute("aria-valuetext", x + " % / " + y + " %"); });
         const g = pic.getContext("2d"), [a, b, c, d] = R();
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.fillStyle = "#000"; g.fillRect(0, 0, pic.width, pic.height);
@@ -196,7 +199,8 @@
       const finish = (v) => {
         removeEventListener("resize", onResize);
         layerClose(onBack);
-        view.remove();
+        // a new page: this screen stays until its page is made
+        if (v && v.q && !old && !opt.ask) App.screenKeep(view); else App.screenOut(view);
         if (bm.close) bm.close();
         resolve(v);
       };
@@ -222,7 +226,7 @@
         if (ev.key === "Enter" && !ev.target.closest("button, label")) { ev.preventDefault(); view.querySelector(".bottom .btn.primary").click(); }
         else if (ev.key === "r" || ev.key === "R") { ev.preventDefault(); turn(ev.shiftKey ? -1 : 1); }
       };
-      document.body.append(view);
+      App.screenIn(view);
       layerOpen(onBack);
       addEventListener("resize", onResize);
       requestAnimationFrame(() => layout(false));

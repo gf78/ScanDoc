@@ -63,6 +63,20 @@
       "type": "image/png"
     },
     {
+      "form_factor": "narrow",
+      "label": "PDFs zusammenfügen, Seiten umreihen und drehen",
+      "sizes": "563x1218",
+      "src": "screenshots/de/pdf.png",
+      "type": "image/png"
+    },
+    {
+      "form_factor": "narrow",
+      "label": "Ein PDF in zwei Teile oder einzelne Seiten trennen",
+      "sizes": "563x1218",
+      "src": "screenshots/de/split.png",
+      "type": "image/png"
+    },
+    {
       "form_factor": "wide",
       "label": "Seiten ordnen und als PDF speichern oder teilen",
       "sizes": "1280x800",

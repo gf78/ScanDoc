@@ -61,6 +61,7 @@
   // after it is read, so no value can break it. A string that is only
   // "{images}" or "{size}" becomes a list or a number.
   const JSON_DEF = '{\n  "filename": "{filename}",\n  "contentType": "{contentType}",\n  "content": "{content}"\n}';
+  const JSON_IMG = JSON_DEF.replace('"{content}"\n', '"{content}",\n  "images": "{images}"\n'); // the same with the photos
   const DEF = {
     target: "off", consent: false, secretOk: false,
     webdav: { url: "", folder: "ScanDoc/{YYYY}", user: "", pass: "", conflict: "rename", photos: false },
@@ -298,8 +299,8 @@
       const box = h("input", { type: "checkbox", checked: !!on, onchange: () => { set(box.checked); paint(); } });
       return h("label", { class: "upcheck" }, box, h("span", { text: label }));
     };
-    const toggle = (label, hint, obj, k) => {
-      const box = h("input", { type: "checkbox", class: "switch", checked: !!obj[k], onchange: () => { obj[k] = box.checked; } });
+    const toggle = (label, hint, obj, k, after) => {
+      const box = h("input", { type: "checkbox", class: "switch", checked: !!obj[k], onchange: () => { obj[k] = box.checked; if (after) after(); } });
       return h("label", { class: "setrow" }, h("span", { class: "settext" }, h("b", { text: label }), hint ? h("small", { class: "muted", text: hint }) : null), box);
     };
     const chips = (input, obj, k, toks) => h("div", { class: "chips" }, ...toks.map(([label, tok]) => h("button", { class: "chip", type: "button", text: label, onclick: () => {
@@ -343,12 +344,22 @@
     tpl.classList.add("tpl");
     const tplErr = h("p", { class: "msg err", hidden: true });
     const tplCheck = () => { const e = jsonError(q.json); tplErr.textContent = e ? t("upJsonBad", { error: e }) : ""; tplErr.hidden = !e; return !e; };
-    tpl.addEventListener("input", tplCheck);
+    // the photos: {images} is only offered while they are sent along; the
+    // standard template then has it, an own one is told when it is missing
+    const tplNote = h("p", { class: "msg", hidden: true, text: t("upNoImages") }), imgHint = h("small", { class: "muted", text: t("upImagesHint") });
+    const tplPhotos = () => {
+      if (q.json === JSON_DEF && q.photos) q.json = JSON_IMG; else if (q.json === JSON_IMG && !q.photos) q.json = JSON_DEF;
+      if (tpl.value !== q.json) tpl.value = q.json;
+      for (const b of tplChips.children) if (b.textContent === t("upTokImages")) b.hidden = !q.photos;
+      imgHint.hidden = !q.photos;
+      tplNote.hidden = !q.photos || q.json.includes("{images}");
+    };
+    tpl.addEventListener("input", () => { tplCheck(); tplNote.hidden = !q.photos || q.json.includes("{images}"); });
     const tplChips = chips(tpl, q, "json", [[t("upTokFile"), "{filename}"], [t("upTokContent"), "{content}"], [t("upTokType"), "{contentType}"], [t("upTokSize"), "{size}"], [t("upTokImages"), "{images}"], [t("tokYear"), "{YYYY}"], [t("tokMonth"), "{MM}"], [t("tokDay"), "{DD}"]]);
-    tplChips.addEventListener("click", tplCheck);
-    tplChips.append(h("button", { class: "chip plain", type: "button", text: t("setNameReset"), onclick: () => { tpl.value = q.json = JSON_DEF; tplCheck(); } }));
+    tplChips.addEventListener("click", () => { tplCheck(); tplPhotos(); });
+    tplChips.append(h("button", { class: "chip plain", type: "button", text: t("setNameReset"), onclick: () => { tpl.value = q.json = q.photos ? JSON_IMG : JSON_DEF; tplCheck(); } }));
     const fieldParts = { form: [field(t("upField"), text(q, "field")), toggle(t("upPhotos"), t("upPhotosHttp"), q, "photos")],
-      json: [field(t("upJson"), tpl), tplChips, tplErr, h("small", { class: "muted", text: t("upJsonHint") }), toggle(t("upPhotos"), t("upPhotosJson"), q, "photos")] };
+      json: [toggle(t("upPhotos"), t("upPhotosJson"), q, "photos", tplPhotos), field(t("upJson"), tpl), tplChips, tplErr, tplNote, h("small", { class: "muted", text: t("upJsonHint") }), imgHint] };
 
     const consent = check(t("upConsent"), c.consent, (v) => { c.consent = v; });
     const secretOk = check(t("upSecret"), c.secretOk, (v) => { c.secretOk = v; });
@@ -362,6 +373,8 @@
       davBox.hidden = c.target !== "webdav";
       httpBox.hidden = c.target !== "http";
       authBox.replaceChildren(...(authParts[q.auth] || []));
+      if (q.body === "json") tplPhotos();
+      for (const x of [fieldParts.form[1], fieldParts.json[0]]) x.querySelector("input").checked = !!q.photos; // one and the same choice
       fieldBox.replaceChildren(...(fieldParts[q.body] || []));
       fieldsBox.hidden = q.body !== "form";
       consent.hidden = !on;
@@ -401,7 +414,7 @@
       if (why) note.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return !why;
     };
-    const v = await modal({ title: t("upTitle"), body, size: "l", wide: true, buttons: [{ label: t("upSave"), kind: "primary", value: true, validate: valid }, { label: t("upDiscard"), value: false }] });
+    const v = await modal({ title: t("upTitle"), body, size: "l", wide: true, buttons: [{ label: t("upSave"), kind: "primary", value: true, icon: "check", validate: valid }] });
     if (!v) return false;
     if (!hasSecret()) c.secretOk = false;
     for (const k of ["webdav", "http"]) for (const f of SECRETS[k]) c[k][f] = !c[k][f] && lost.some(([a, b]) => a === k && b === f) ? stored[k][f] : await seal(c[k][f]);

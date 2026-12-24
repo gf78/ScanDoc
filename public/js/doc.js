@@ -10,6 +10,8 @@
   // ------------------------------------------------------------ the document
   // Doc.pages: { id, src (the photo), q (corners), rot, mode, dpi, out (the
   // finished page: scan.js encode() plus ocr), view, thumb (object URLs) }
+  // A page of a finished PDF has pdf: { src, i } instead of a photo, corners
+  // and look (pdfedit.js). Doc.pdfName: the name an opened PDF came with
   const Doc = { name: null, pages: [], cur: 0, saidLow: false };
   // The name from the pattern in the settings: {YYYY} {MM} {DD} {hh} {mm}
   // and a counter {n} (001, 002 …). The counter counts on once a PDF leaves
@@ -20,11 +22,12 @@
   const fillName = (pat, d, n) => pat.replace(/\{(YYYY|MM|DD|hh|mm|n)\}/g, (m, k) => ({ YYYY: d.getFullYear(), MM: pad(d.getMonth() + 1), DD: pad(d.getDate()), hh: pad(d.getHours()), mm: pad(d.getMinutes()), n: n == null ? "#" : pad(n, 3) })[k]);
   const cleanName = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim().slice(0, 120) || "ScanDoc";
   const lastNo = (key) => { const s = Store.get("nameNo", null); return s && s.key === key ? s.n : 0; };
-  function defName() {
+  // the name by the pattern in the settings, with the next number
+  function stdName() {
     const d = new Date(), key = fillName(S.namePat, d), n = lastNo(key) + 1;
-    Doc.auto = { key, n };
-    return cleanName(fillName(S.namePat, d, n));
+    return { name: cleanName(fillName(S.namePat, d, n)), auto: { key, n } };
   }
+  function defName() { const x = stdName(); Doc.auto = x.auto; return x.name; }
   const docName = () => Doc.name || (Doc.name = defName());
   // the counter of 1.0 (per day, default name only)
   { const old = Store.get("scanNo", null); if (old && !Store.get("nameNo", null)) Store.set("nameNo", { key: "ScanDoc_" + old.day + "_#", n: old.n }); }
@@ -36,14 +39,20 @@
   function notStored() { if (Kept.said) return; Kept.said = true; toast(t("storeFailed"), "err", 10000); }
   async function storePage(p) {
     const ok = await Store.savePage(p);
-    if (ok) Kept.bad.delete(p.id); else { Kept.bad.add(p.id); if (Doc.pages.includes(p)) notStored(); }
+    if (ok) { Kept.bad.delete(p.id); App.keepStorage(); } else { Kept.bad.add(p.id); if (Doc.pages.includes(p)) notStored(); }
     return ok;
   }
   async function storeDoc() {
     const ok = await Store.saveDoc(Doc);
     if (!ok && Doc.pages.length) notStored();
+    App.badge();
     return ok;
   }
+  // The photo in the corner editor is kept too: the phone may end the app
+  // meanwhile (a call). left: one found at the start and not used yet; it
+  // stays while newer photos come and go. One after the other
+  const Shot = { left: null, last: Promise.resolve() };
+  function keepShot(src) { Shot.last = Shot.last.then(() => Store.saveShot(src || Shot.left)).then(App.badge); return Shot.last; }
   function docExported() { clearTimeout(saveT); saveT = 0; Doc.exported = true; storeDoc(); }
   // everything stored? (before a reload; tries again what failed)
   async function storeAll() {
@@ -56,10 +65,11 @@
   function clearDoc() {
     for (const p of Doc.pages) for (const u of [p.view, p.thumb, p.full]) if (u) URL.revokeObjectURL(u);
     clearTimeout(saveT); saveT = 0;
-    Doc.pages = []; Doc.cur = 0; Doc.name = null; Doc.auto = null; Doc.exported = false;
+    Doc.pages = []; Doc.cur = 0; Doc.name = null; Doc.auto = null; Doc.exported = false; Doc.pdfName = null;
+    App.pdfFree();
     Doc.saidLow = false;
     Kept.bad.clear(); Kept.said = false;
-    Store.clear();
+    Store.clear().then(App.badge);
   }
   addEventListener("pagehide", () => { if (saveT) { clearTimeout(saveT); Store.saveDoc(Doc); } });
 
@@ -94,19 +104,24 @@
     Making.last = run.catch(() => {});
     return run;
   }
+  // what the text of a page was read from (new corners: read anew)
+  const textKey = (p) => JSON.stringify(p.card ? p.card.map((c) => [c.q, c.rot]) : p.q);
   // until every page is as asked for
   async function pagesMade() { while (Making.n) await Making.last; }
   // a page made from its photo, corners, turn and look
   async function renderNow(p) {
+    if (p.pdf) return App.pdfTurned(p);
     p.dpi = S.dpi; p.paper = S.paper;
     const q = p.q, rot = p.rot, inv = !!p.inv;
-    const r = await makePage({ id: p.id, src: p.src, q, rot, mode: p.mode, inv, dpi: p.dpi, paper: p.paper });
+    const r = await makePage({ id: p.id, src: p.src, q, rot, mode: p.mode, inv, dpi: p.dpi, paper: p.paper, card: p.card || null });
+    p.ar = r.ar;
+    if (p.card) p.dark = false;
     if (p.dark == null) p.dark = r.light < 90;
     p.out = r.out;
     p.out.inv = inv;
     // the page's text is read once: a new look, turn or resolution keeps it
     // (scan.js turns and scales it into the page); new corners read anew
-    if (p.text && p.textKey === JSON.stringify(q) && inv === !!p.text.inv) p.out.ocr = p.text;
+    if (p.text && p.textKey === textKey(p) && inv === !!p.text.inv) p.out.ocr = p.text;
     p.viewBlob = r.viewBlob;
     p.thumbBlob = r.thumbBlob;
     p.wide = r.wide;
@@ -123,7 +138,8 @@
     if (!o || !o.bytes) return null;
     if (p.fullBlob && p.fullFor === o) return p.fullBlob;
     let blob;
-    if (o.kind === "jpeg") blob = new Blob([o.bytes], { type: "image/jpeg" });
+    if (p.pdf) blob = (await App.pdfPicture(p, 2600)).blob;
+    else if (o.kind === "jpeg") blob = new Blob([o.bytes], { type: "image/jpeg" });
     else {
       const raw = new Uint8Array(await new Response(new Blob([o.bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
       const row = (o.w + 7) >> 3, c = h("canvas", { width: o.w, height: o.h }), g = c.getContext("2d"), im = g.createImageData(o.w, o.h), d = im.data;
@@ -149,22 +165,36 @@
     p.full = URL.createObjectURL(blob);
     return p.full;
   }
-  // a page as a file: as scanned, or the photo it was made from
-  async function pageFile(p, i, photo) {
+  // a page as a file, as scanned
+  async function pageFile(p, i) {
     const base = docName() + "_" + pad(i + 1, 2);
-    if (photo) { const b = p.src, ext = ((b.type || "").split("/")[1] || "jpg").replace("jpeg", "jpg"); return new File([b], base + "." + ext, { type: b.type || "image/jpeg" }); }
     await pagesMade();
     const b = await pageBlob(p);
     return b ? new File([b], base + (b.type === "image/png" ? ".png" : ".jpg"), { type: b.type }) : null;
   }
+  // the photos a page was made from (two for both sides of a card)
+  function photoFiles(p, i) {
+    if (p.pdf) return [];
+    return (p.card || [p]).map((c, k) => {
+      const b = c.src, type = b.type || "image/jpeg", ext = type.split("/")[1].replace("jpeg", "jpg");
+      return new File([b], docName() + "_" + pad(i + 1, 2) + (p.card ? "ab"[k] : "") + "." + ext, { type });
+    });
+  }
+  // the words of a page, as lines; a wide gap between lines: an empty line
+  function pageText(p) {
+    if (p && p.pdf) return p.pdfText || "";
+    const lines = (S.ocr && p && p.out && p.out.ocr && p.out.ocr.lines) || [];
+    return lines.map((l, i) => { const b = lines[i - 1]; return (b && l.y - (b.y + b.h) > Math.max(l.h, b.h) * 0.9 ? "\n" : "") + l.words.map((w) => w.t).join(" "); }).join("\n");
+  }
   // pictures saved (never the share sheet: only "Share" shares). A phone
   // gets each picture as its own download (they show as pictures there); a
   // computer one download, several in a ZIP
-  async function saveFiles(files, zipName) {
+  // say(i, n): each file as it goes; several get time to be read about
+  async function saveFiles(files, zipName, say, zip = !PHONE) {
     files = files.filter(Boolean);
     if (!files.length) return;
-    if (files.length === 1 || PHONE) {
-      for (const [i, f] of files.entries()) { if (i) await new Promise((r) => setTimeout(r, 400)); App.download(f, f.name); }
+    if (files.length === 1 || !zip) {
+      for (const [i, f] of files.entries()) { if (say) say(i + 1, files.length); App.download(f, f.name); await new Promise((r) => setTimeout(r, say && files.length < 4 ? 1200 : 400)); }
       return;
     }
     App.download(await window.Zip(files.map((f) => ({ name: f.name, blob: f }))), zipName);
@@ -172,13 +202,13 @@
   // all pages as pictures (after the PDF left the app)
   async function pagesAsImages() {
     const v = await modal({ title: t("pagesAsImages"), body: h("p", { text: t("imagesText") }), buttons: [
-      { label: t("imgScanned"), kind: "primary", value: "scan" }, { label: t("imgPhotos"), kind: "tonal", value: "photo" }, { label: t("cancel"), value: null }], stack: true });
+      { label: t("imgScanned"), kind: "primary", value: "scan", icon: "doc" }, { label: t("imgPhotos"), kind: "tonal", value: "photo", icon: "picture" }] });
     if (!v) return;
     const files = [];
     try {
       for (let i = 0; i < Doc.pages.length; i++) {
         busy(true, t("imagesMaking"), { progress: i / Doc.pages.length });
-        files.push(await pageFile(Doc.pages[i], i, v === "photo"));
+        if (v === "photo" && !Doc.pages[i].pdf) files.push(...photoFiles(Doc.pages[i], i)); else files.push(await pageFile(Doc.pages[i], i));
       }
     } finally { busy(false); }
     await saveFiles(files, docName() + ".zip");
@@ -213,7 +243,7 @@
   }
   // now: also a dark page whose invert offer is still open (the PDF waits)
   function ocrStart(p, now) {
-    const out = p.out, key = JSON.stringify(p.q);
+    const out = p.out, key = textKey(p);
     if (!S.ocr || !out || out.ocr || out.ocrP || out.ocrFailed || !window.OCR || !window.Tesseract) return out && out.ocrP;
     // a dark page: read once it is clear whether it is inverted
     if (p.dark && !p.inv && !p.darkDone && !now) { clearTimeout(p.darkT); p.darkT = setTimeout(() => { p.darkDone = true; ocrStart(p); }, 9000); return null; }
@@ -225,7 +255,7 @@
     Ocr.wait.add(out);
     out.progress = 0;
     out.ocrP = (async () => {
-      if (await turnCheck(p, out)) { // turned: the new picture is read on its own
+      if (await (p.turnP = turnCheck(p, out).catch(() => false))) { // turned: the new picture is read on its own
         const r = await p.out.ocrP;
         out.ocr = p.out.ocr || r || { lines: [] };
         return;
@@ -249,8 +279,8 @@
   const ocrPending = (outs) => outs.filter((o) => o.ocrP && !o.ocr && !o.ocrFailed);
 
   Object.assign(App, {
-    bitmap, Doc, renderPage, urls, storePage, saveDoc, clearDoc, pageFile, docName,
+    bitmap, Doc, renderPage, urls, storePage, saveDoc, clearDoc, pageFile, photoFiles, pageText, docName, stdName,
     sharpView, Ocr, Making, pagesMade, ocrStart, ocrPending, lastNo, docExported,
-    pagesAsImages, newId, cleanName, fillName, NAME_DEF, storeAll,
+    pagesAsImages, saveFiles, newId, Shot, keepShot, cleanName, fillName, NAME_DEF, storeAll,
   });
 })();

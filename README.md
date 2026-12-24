@@ -2,15 +2,21 @@
 
 [Deutsch](README.de.md) · **App: [scandoc.gf78.net](https://scandoc.gf78.net)**
 
-Scan paper documents into clean PDFs with your phone, right in the browser
-(searchable with the optional text recognition). ScanDoc is an installable web app (PWA): no account, no
+Scan paper documents into clean, searchable PDFs with your phone, and edit
+finished PDFs: merge, split, reorder, turn, print. All of it right in the
+browser. ScanDoc is an installable web app (PWA): no account, no
 server-side processing, no tracking, and it works offline.
 
 <p align="center">
   <img src="public/screenshots/home.png" width="190" alt="Start">
   <img src="public/screenshots/editor.png" width="190" alt="Checking the page edges">
   <img src="public/screenshots/pages.png" width="190" alt="Pages with tools">
-  <img src="public/screenshots/pages-dark.png" width="190" alt="Pages, dark mode">
+</p>
+<p align="center">
+  <img src="public/screenshots/pdf.png" width="190" alt="Editing a PDF">
+  <img src="public/screenshots/split.png" width="190" alt="Splitting a PDF">
+  <img src="public/screenshots/preview.png" width="190" alt="Preview">
+  <img src="public/screenshots/pages-dark.png" width="190" alt="Dark mode">
 </p>
 <p align="center">
   <img src="public/screenshots/wide-pages.png" width="780" alt="Pages on a desktop screen">
@@ -66,21 +72,23 @@ app on the unlocked device can upload with them.
   page about seven times a second and says what is missing (closer, further
   away, flat above the page, turn until straight, hold still); once still, it focuses on the page
   and takes it at the sharpest moment.
-- Corner editor with magnifier; straightening (perspective correction),
-  rotation, page order by drag (touch and mouse), delete with undo. No page
-  found: the whole photo is taken.
+- Corner editor with magnifier; straightening (perspective correction). No
+  page found: the whole photo is taken.
 - Dark pages (a blackboard) can be inverted.
-- Pages view: two fingers turn a page (snaps to quarter turns). A tap (or
-  the magnifier, F, or spreading two fingers) opens it full screen; there
-  swipe between pages, pinch / double tap (double click, Ctrl + wheel) to
-  zoom, and save the page as a picture, at its true resolution (as in the
-  PDF). Pages turn at once,
-  with no new straightening.
+- One editor for scans and for the pages of finished PDFs, also mixed in one
+  document: turn (one page or all), drag to a new place (hold first; with
+  the mouse pull up or down), duplicate, delete this page or all before or
+  after it, with undo. Scanned pages can also be cropped, and get a new look.
+- Swipe from page to page. A tap (or the magnifier, F, or spreading two
+  fingers) opens a page full screen: pinch, double tap (double click,
+  Ctrl + wheel) to zoom, crop, turn, delete, and save the page as a PDF or
+  as a picture at its true resolution. Two fingers turn a page (snaps to
+  quarter turns).
 - Automatic turning: a quick text check makes sideways or upside-down pages
   upright, also with text recognition off.
 - Keyboard on a computer: ← → pages, Ctrl + ← → move a page, R / Shift+R
-  turn, Del delete, + − 0 zoom, Ctrl+S save, Enter take a page, Space take
-  a photo, Esc back.
+  turn, Del delete, F full screen, + − 0 zoom, I properties, Ctrl+S save,
+  Ctrl+P print, Enter take a page, Space take a photo, Esc back.
 - Looks per page: colour, grey, black & white (1-bit CCITT G4, like office scanners: small files), photo.
 - A4 or US Letter; 300 dpi by default (200 / 150 dpi in the settings).
   Photos are never enlarged: a page with less detail keeps its own
@@ -99,8 +107,27 @@ app on the unlocked device can upload with them.
 - File names from a pattern (Settings): `{YYYY} {MM} {DD} {hh} {mm}` and a
   counter `{n}` (001, 002 …) that counts on with every PDF that leaves the
   app; default `ScanDoc_{YYYY}-{MM}-{DD}_{n}`.
-- View PDFs: a preview of the scan, and saved PDFs from the device (the
-  browser's viewer, or PDF.js where there is none, e.g. Android).
+- An interrupted scan goes on: finished pages and the photo still in the
+  corner editor survive a reload or the phone ending the app. The screen
+  stays on in the camera and while ScanDoc works (Wake Lock); the installed
+  app shows the number of unsaved pages on its icon (App Badging: Chrome and
+  Edge on Windows and macOS).
+- The recognised text of one page or all, to read, share or copy (the
+  T next to “searchable” or in full screen), also only a marked part of it;
+  swipe, the arrows or ← → go from page to page.
+- Identity or bank card: two pages of that shape can go on one sheet, front
+  above back, in their real size; and apart again.
+- Open PDFs: one or several, on their own or behind the open scan. Merge
+  them, split one in two or into single pages (as one ZIP or as single
+  files), print, save under another name. The pages are copied as they are:
+  nothing becomes a picture, text stays text. An unchanged PDF is passed on
+  byte for byte. In a changed copy, bookmarks, attachments and the validity
+  of signatures may be lost; protected PDFs can only be looked at. The
+  original file stays as it is.
+- Properties of the document and of each page (I): size, paper, resolution,
+  text, title, dates.
+- Preview of the finished PDF with PDF.js: a page number at the scroll bar to
+  pull, and a reading mode where the bars slide away.
 - "Send to ScanDoc" (share target) for photos and PDFs on the phone, "Open
   with ScanDoc" (file handlers) on a computer, once installed.
 - Offline, installable, updates itself when opened or brought to the front
@@ -212,7 +239,9 @@ are kept from the last version.
 | `public/js/ui.js` | what all screens use: DOM helpers, dialogs, toasts, settings |
 | `public/js/doc.js` | the open document: pages, storing, making, reading |
 | `public/js/editor.js`, `camera.js`, `pages.js` | corner editor, camera, pages screen |
-| `public/js/app.js` | export, settings sheet, start screen, updates |
+| `public/js/pdfedit.js`, `pdf-worker.js` | pages of finished PDFs: opening, drawing, copying into a new PDF (PDF.js) |
+| `public/js/device.js` | screen stays on, kept storage, number on the app icon |
+| `public/js/app.js` | export, preview, settings sheet, start screen, updates |
 | `public/js/scan.js`, `scan-worker.js` | page detection, straightening, filters, PDF writer; the worker that makes the pages |
 | `public/js/ocr.js` | text recognition and turn check (Tesseract worker) |
 | `public/js/store.js` | the open document in IndexedDB, settings |

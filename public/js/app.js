@@ -9,21 +9,21 @@
   const {
     Making, busy, t, pagesMade, Doc, S, ocrStart, ocrPending, Ocr, pagesView, nextFrame,
     docName, Scan, LANG, lastNo, toast, layerClose, h, ibtn, icon, layerOpen, navIdle, toFirstEntry, modal,
-    pageFile, docExported, pagesAsImages, saveDoc, clearDoc, Cam, pages, bitmap,
+    pageFile, photoFiles, Shot, keepShot, docExported, pagesAsImages, saveDoc, clearDoc, Cam, pages, bitmap,
     wholePhoto, editCorners, newId, newLook, renderPage, cleanName, fillName, NAME_DEF,
     applyPaper, LOOKS, PHONE, applyTheme, storeAll, app, camera, urls, storePage,
     setHTML, layers, Busy, TT, PROFILE, SHARED,
   } = App;
-  const VERSION = "1.2.1";
+  const VERSION = "1.3.0";
 
   // ------------------------------------------------------------ PDF, save, share
   const canShare = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };
-  // the PDF of the document; with text recognition on it waits for the
-  // pages still being read (with the progress, and a way out)
-  async function makePdf() {
+  // the pages as they go into the PDF; with text recognition on it waits for
+  // those still being read (with the progress, and a way out: null)
+  async function outsReady(quiet, only) {
     // a page just turned or changed may still be in the making
-    if (Making.n) { busy(true, t("pageWorking")); await pagesMade(); }
-    const pages = Doc.pages.slice(), outs = pages.map((p) => p.out);
+    if (Making.n) { if (!quiet) busy(true, t("pageWorking")); await pagesMade(); }
+    const pages = only ? [only] : Doc.pages.slice(), outs = pages.map((p) => p.out);
     if (S.ocr) {
       pages.forEach((p) => ocrStart(p, true));
       const pend = ocrPending(outs);
@@ -49,13 +49,86 @@
     await pagesMade();
     const outsNow = pages.map((p) => p.out);
     if (S.ocr && ocrPending(outsNow).length) await Promise.all(ocrPending(outsNow).map((o) => o.ocrP));
-    outs.splice(0, outs.length, ...outsNow);
-    busy(true, t("pdfMaking"));
+    return outsNow;
+  }
+  // a changed PDF does not take the name of the one it came from
+  const pdfName = () => docName() + (Doc.pdfName === docName() && !App.untouched() ? t("pdfEdited") : "") + ".pdf";
+  const pdfError = (e) => { console.warn("PDF:", e); toast(t("pdfFailed"), "err", 6000); };
+  // the PDF of the document
+  // (quiet: the screen shows by itself that something is coming)
+  async function makePdf(quiet) {
+    const outs = await outsReady(quiet);
+    if (!outs) return null;
+    const name = pdfName();
+    const had = pdfReady(outs); // made in the background already
+    if (had) { busy(false); return { name, blob: had }; }
+    if (quiet) busy(false); else busy(true, t("pdfMaking"));
     await nextFrame();
-    const name = docName() + ".pdf";
-    const blob = await Scan().pdf(outs.map((o) => (S.ocr ? o : { ...o, ocr: null })), { title: docName(), named: !Doc.auto, lang: LANG === "de" ? "de" : "en", url: appUrl(), version: VERSION });
+    const key = pdfKey(outs), blob = await buildPdf(outs);
+    pdfDrop();
+    Ready.key = key; Ready.blob = blob;
+    if (pagesView.paint) pagesView.ocrPaint();
     busy(false);
     return { name, blob };
+  }
+  const buildPdf = (outs, step) => (outs.some((o) => o.kind === "pdf") ? App.mixPdf(outs, (list) => scanPdf(list, step), step) : scanPdf(outs, step));
+  const scanPdf = (outs, step) => Scan().pdf(outs.map((o) => (S.ocr ? o : { ...o, ocr: null })), { title: docName(), named: !Doc.auto, lang: LANG === "de" ? "de" : "en", url: appUrl(), version: VERSION, step });
+  // The PDF is made in the background once the pages rest: its size is then
+  // the real one, and sharing starts at once. It is made in idle moments
+  // only, page by page; what the user does comes first, and any change stops it.
+  const Ready = { key: null, blob: null, making: null, n: 0, timer: 0, off: {} };
+  const pdfKey = (outs) => [docName(), !Doc.auto, S.ocr, ...outs, ...outs.map((o) => S.ocr && o.ocr)];
+  const same = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+  const outsOf = () => Doc.pages.map((p) => p.out);
+  const pdfReady = (outs = outsOf()) => (Ready.blob && same(Ready.key, pdfKey(outs)) ? Ready.blob : null);
+  // How large it will be, as long as it is not made: pictures, text and what
+  // a PDF needs besides (measured). Pages of a PDF share fonts and pictures:
+  // some of them weigh more than their part of the file. What was off the
+  // last time in this document is made up for
+  function pdfGuess(outs = outsOf(), plain) {
+    const from = new Map();
+    let n = 0, scans = 0;
+    for (const o of outs) {
+      if (!o) continue;
+      if (o.kind === "pdf") { const x = from.get(o.src) || new Set(); x.add(o.i); from.set(o.src, x); continue; }
+      const chars = o.ocr ? o.ocr.lines.reduce((s, l) => s + l.words.reduce((m, w) => m + w.t.length, 0), 0) : 1500;
+      n += Math.min(o.bytes.length, o.g4 ? o.g4.length : Infinity) + 470 + (S.ocr && chars ? 2100 + chars * 1.6 : 0);
+      scans++;
+    }
+    if (scans && !from.size) n += 4800; // what a PDF made of scans alone says about itself
+    for (const [src, x] of from) n += src.blob.size * Math.pow(x.size / src.n, 0.7);
+    return n * (plain ? 1 : Ready.off[Doc.pages.length && Doc.pages[0].id] || 1);
+  }
+  const idle = () => new Promise((r) => (self.requestIdleCallback ? requestIdleCallback(r) : setTimeout(r, 60)));
+  function pdfDrop() { clearTimeout(Ready.timer); Ready.n++; Ready.key = Ready.blob = Ready.making = null; }
+  function pdfSoon() {
+    const outs = outsOf();
+    // (large PDFs only when asked for)
+    if (!outs.length || outs.some((o) => !o) || outs.reduce((s, o) => s + (o.kind === "pdf" ? o.bytes.length : 0), 0) > 4e7) { pdfDrop(); return; }
+    const key = pdfKey(outs);
+    if (same(Ready.key, key) || same(Ready.making, key)) return;
+    pdfDrop();
+    if (S.ocr && outs.some((o) => o.kind !== "pdf" && !o.ocr && !o.ocrFailed)) return; // the text is still missing; asked again then
+    Ready.making = key;
+    const n = Ready.n;
+    const step = async () => {
+      do {
+        await idle();
+        if (n !== Ready.n) throw new Error("stale");
+        if (Busy.el || Cam.view || Making.n) await new Promise((r) => setTimeout(r, 300));
+        else return;
+      } while (true);
+    };
+    Ready.timer = setTimeout(async () => {
+      try {
+        await step();
+        const blob = await buildPdf(outs, step);
+        if (n !== Ready.n) return;
+        Ready.key = key; Ready.blob = blob; Ready.making = null;
+        Ready.off = { [Doc.pages[0].id]: Math.max(0.6, Math.min(1.8, blob.size / pdfGuess(outs, true))) };
+        if (pagesView.paint) pagesView.ocrPaint();
+      } catch { /* stopped, or it fails again, and says so, when asked for */ }
+    }, 500);
   }
   // the counter counts on once a PDF leaves the app (not for a preview)
   function counted(name) {
@@ -66,10 +139,64 @@
   // where it has one (desktop browsers, Safari), else drawn by pdf.js
   // (Android). For the open document (preview) and for PDFs on the device
   const nativePdf = () => navigator.pdfViewerEnabled === true;
-  async function previewPdf() {
+  // print: the pages as pictures in the size of the paper, and the browser's
+  // own print dialog. Phones have no way to print a PDF from a page
+  async function printPdf(blob) {
+    for (const o of document.querySelectorAll(".printbox")) { for (const im of o.children) URL.revokeObjectURL(im.src); o.remove(); }
+    let task = null;
+    const box = h("div", { class: "printbox", "aria-hidden": "true" });
+    busy(true, t("printing"));
+    try {
+      const lib = await App.pdfjs();
+      task = lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false, wasmUrl: new URL("vendor/pdfjs/wasm/", document.baseURI).href });
+      const doc = await task.promise;
+      for (let i = 1; i <= doc.numPages; i++) {
+        const pg = await doc.getPage(i), v1 = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: 2600 / Math.max(v1.width, v1.height) }); // about 220 dpi on A4
+        const c = h("canvas", { width: Math.round(vp.width), height: Math.round(vp.height) });
+        await pg.render({ canvasContext: c.getContext("2d"), viewport: vp, intent: "print" }).promise;
+        const im = h("img", { alt: "", src: URL.createObjectURL(await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92))) });
+        c.width = c.height = 0;
+        await im.decode();
+        box.append(im);
+        busy(true, t("printing"), { progress: i / doc.numPages });
+      }
+    } catch { busy(false); toast(t("printFailed"), "err", 6000); return; } finally { if (task) task.destroy().catch(() => {}); }
+    busy(false);
+    document.body.append(box); // stays until the next print: phones print after print() has returned
+    document.body.classList.add("printing");
+    addEventListener("afterprint", () => document.body.classList.remove("printing"), { once: true });
+    await nextFrame();
+    try { window.print(); } catch { toast(t("printFailed"), "err", 6000); }
+  }
+  async function printDoc() {
     let r = null;
-    try { r = await makePdf(); } catch (e) { busy(false); toast(t("pdfFailed") + " " + (e.message || ""), "err", 6000); }
-    if (r) showPdf(r.blob, r.name);
+    try { r = await makePdf(); } catch (e) { busy(false); pdfError(e); }
+    if (r) printPdf(r.blob);
+  }
+  // a finished PDF to the user's own server: true, or null (said why; saved
+  // on the device instead, if wanted)
+  async function uploadFile(f) {
+    try {
+      busy(true, t("uploading"), { progress: 0 });
+      await Upload.upload(t, f, [], (x) => busy(true, t("uploading"), { progress: x }));
+    } catch (e) {
+      busy(false);
+      const v = await modal({ title: t("uploadFailed"), body: h("p", { text: e.message }), buttons: [
+        { label: t("retry"), kind: "primary", value: "again", icon: "refresh" }, { label: t("saveOnDevice"), kind: "tonal", value: "save", icon: "download" }] });
+      if (v === "again") return uploadFile(f);
+      if (v === "save") { download(f, f.name); return true; }
+      return null;
+    } finally { busy(false); }
+    toast(t("doneUploaded"), "ok");
+    return true;
+  }
+  // the open document: the screen is there at once, with empty sheets in the
+  // shape of its pages, while the PDF is being made
+  function previewPdf() {
+    if (!Doc.pages.length) return;
+    const made = nextFrame().then(() => makePdf(true)).catch((e) => { busy(false); pdfError(e); return null; });
+    viewPdf(null, pdfName(), made);
   }
   async function showPdf(file, name) {
     // only a real PDF, and always as one: a file from outside may be named
@@ -77,26 +204,177 @@
     let blob = null;
     try { if (new TextDecoder("latin1").decode(await file.slice(0, 1024).arrayBuffer()).includes("%PDF-")) blob = new Blob([file], { type: "application/pdf" }); } catch { /* unreadable */ }
     if (!blob) { toast(t("pdfUnreadable"), "err", 6000); return; }
-    const u = nativePdf() ? URL.createObjectURL(blob) : null;
+    viewPdf(blob, name, null);
+  }
+  // A phone that is turned while a PDF is looked at: the screen stays as it
+  // was on the glass (a page lying on its side is read by turning the phone).
+  // The installed app stays upright by itself; in a browser the screen is
+  // turned back against it. Returns what ends it
+  function holdStill(view) {
+    if (!PHONE) return () => {};
+    const angle = () => (screen.orientation ? screen.orientation.angle : +window.orientation || 0), from = angle();
+    const fix = () => {
+      const by = (angle() - from + 360) % 360, side = by % 180 !== 0, w = innerWidth, hh = innerHeight;
+      Object.assign(view.style, by ? { inset: "auto", left: "50%", top: "50%", width: (side ? hh : w) + "px", height: (side ? w : hh) + "px", transform: "translate(-50%, -50%) rotate(" + -by + "deg)" }
+        : { inset: "", left: "", top: "", width: "", height: "", transform: "" });
+      view.classList.toggle("held", !!by);
+    };
+    addEventListener("resize", fix);
+    if (screen.orientation) screen.orientation.addEventListener("change", fix);
+    return () => { removeEventListener("resize", fix); if (screen.orientation) screen.orientation.removeEventListener("change", fix); };
+  }
+  // The page of the editor grows into its place in the preview, and goes back
+  // to it on closing (when it is still in sight): one and the same page
+  function flyPage(view, box, life, home) {
+    const big = document.querySelector(".pages:not(.gone):not(.focus) .pgbig"), el = box.querySelectorAll(".pdfpage")[life.at];
+    if (!big || !el || (!home && !big.naturalWidth) || !Doc.pages[life.at] || Doc.cur !== life.at) return null;
+    if (!home) {
+      const src = big.currentSrc;
+      life.pic = (x) => { x.style.background = '#fff url("' + src + '") 0 0 / 100% 100% no-repeat'; x.classList.remove("load"); };
+      life.pic(el);
+    }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || view.classList.contains("held") || box.classList.contains("zoomed")) return null;
+    // (on the way back the editor's picture may still be loading: where it will be)
+    const b = el.getBoundingClientRect(), a = home ? pagesView.sheet(b.width / b.height) : big.getBoundingClientRect(), r = box.getBoundingClientRect();
+    if (!a.width || !b.width || Math.abs(a.width / a.height - b.width / b.height) > .05 || b.bottom < r.top + 40 || b.top > r.bottom - 40) return null;
+    el.style.position = "relative"; el.style.zIndex = "1"; el.style.transformOrigin = "0 0";
+    const there = { transform: "translate(" + (a.left - b.left) + "px, " + (a.top - b.top) + "px) scale(" + a.width / b.width + ")" }, here = { transform: "none" };
+    const run = el.animate(home ? [here, there] : [there, here], { duration: home ? 200 : 260, easing: "cubic-bezier(.3, 0, .2, 1)", fill: home ? "forwards" : "none" });
+    return run.finished.then(() => {}, () => {});
+  }
+  // reading: after a while without a touch the bars above and below slide
+  // away; a tap, a scroll, a key or the mouse brings them back. The box grows
+  // under them by as much as its padding does, so the pages stay where they are
+  function readMode(view, box, ready) {
+    const wait = 4000, top = view.querySelector(".topbar"), low = view.querySelector(".bottom");
+    let timer = 0, back = 0, at = 0;
+    const room = (on) => {
+      const a = on ? top.offsetHeight : 0, b = on && low ? low.offsetHeight : 0;
+      Object.assign(box.style, on ? { marginTop: -a + "px", paddingTop: a + 12 + "px", marginBottom: -b + "px", paddingBottom: b + 12 + "px" } : { marginTop: "", paddingTop: "", marginBottom: "", paddingBottom: "" });
+    };
+    const rest = () => {
+      const f = document.activeElement;
+      if (!ready() || document.hidden || document.querySelector(".veil:not(.out)") || (f && f.closest(".topbar, .bottom") && view.contains(f) && f.matches(":focus-visible"))) { timer = setTimeout(rest, wait); return; }
+      clearTimeout(back);
+      at = box.scrollTop;
+      room(true);
+      view.classList.add("read");
+    };
+    const wake = () => {
+      clearTimeout(timer); timer = setTimeout(rest, wait);
+      if (!view.classList.contains("read")) return;
+      view.classList.remove("read");
+      back = setTimeout(() => room(false), 260); // when the bars are there again
+    };
+    for (const k of ["pointerdown", "pointermove", "wheel", "keydown", "focusin"]) view.addEventListener(k, wake, { capture: true, passive: true });
+    box.addEventListener("scroll", () => { if (Math.abs(box.scrollTop - at) > 2) { at = box.scrollTop; wake(); } }, { passive: true });
+    wake();
+    return () => { clearTimeout(timer); clearTimeout(back); };
+  }
+  // the page in the middle of the box (at the very start and end the first and the last)
+  function pageAt(box) {
+    const all = [...box.querySelectorAll(".pdfpage")], n = all.length, mid = box.scrollTop + box.offsetTop + box.clientHeight / 2;
+    if (box.scrollTop < 8) return 0;
+    if (box.scrollHeight - box.clientHeight - box.scrollTop < 8) return n - 1;
+    let i = 0;
+    while (i < n - 1 && all[i + 1].offsetTop <= mid) i++;
+    return i;
+  }
+  // beside the scroll bar: which page one is on, while scrolling; and the bars
+  // above and below cast a shadow where pages go on under them
+  function whereTag(view, box, own) {
+    const tag = h("span", { class: "pagetag", "aria-hidden": "true" });
+    let timer = 0, held = null, over = false;
+    view.append(tag);
+    // it can be taken and pulled along the bar: the pages go with it
+    const way = () => box.clientHeight - tag.offsetHeight - 16;
+    const free = () => { if (held == null) return; held = null; tag.classList.remove("held"); paint(); };
+    tag.addEventListener("pointerdown", (ev) => { if (ev.button) return; ev.preventDefault(); held = ev.clientY - tag.offsetTop; tag.classList.add("held"); try { tag.setPointerCapture(ev.pointerId); } catch { /* */ } clearTimeout(timer); });
+    tag.addEventListener("pointermove", (ev) => {
+      if (held == null || way() < 1) return;
+      box.scrollTop = Math.max(0, Math.min(1, (ev.clientY - held - box.offsetTop - 8) / way())) * (box.scrollHeight - box.clientHeight);
+    });
+    for (const k of ["pointerup", "pointercancel"]) tag.addEventListener(k, free);
+    tag.addEventListener("pointerenter", (ev) => { if (ev.pointerType === "mouse") { over = true; clearTimeout(timer); } });
+    tag.addEventListener("pointerleave", () => { if (over) { over = false; if (held == null) paint(); } });
+    const paint = () => {
+      const n = box.querySelectorAll(".pdfpage").length, room = box.scrollHeight - box.clientHeight;
+      view.classList.toggle("under", box.scrollTop > 4);
+      view.classList.toggle("over", room - box.scrollTop > 4);
+      if (n < 2 || room < 8) { tag.classList.remove("on"); return; }
+      const i = pageAt(box);
+      tag.textContent = i + 1 + " / " + n;
+      tag.style.top = box.offsetTop + 8 + (box.clientHeight - tag.offsetHeight - 16) * Math.min(1, box.scrollTop / room) + "px";
+      tag.classList.add("on");
+      clearTimeout(timer);
+      if (held == null && !over) timer = setTimeout(() => {
+        tag.classList.remove("on");
+        if (own && Doc.pages[i] && Doc.pages[i].pdf) App.pdfLook(Doc.pages[i], "view"); // for the way back to the editor
+      }, 1800);
+    };
+    box.addEventListener("scroll", paint, { passive: true });
+    box.where = paint;
+    return () => clearTimeout(timer);
+  }
+  // the preview starts at the page that was shown in the editor
+  function toPage(box, life) {
+    const el = life.at ? box.querySelectorAll(".pdfpage")[life.at] : null;
+    if (el) box.scrollTop = el.offsetTop - box.offsetTop - 12;
+    life.top = box.scrollTop;
+  }
+  // made: the open document (always our own view: the browser's would bring a
+  // second set of buttons, and takes a while to start)
+  function viewPdf(blob, name, made) {
+    const own = !!made, u = !own && nativePdf() ? URL.createObjectURL(blob) : null;
     const life = { stop: false, ends: [] }; // ends: what frees pdf.js' worker and pages
-    const close = () => { life.stop = true; for (const f of life.ends) try { f(); } catch { /* */ } layerClose(close); view.remove(); if (u) URL.revokeObjectURL(u); };
-    const body = u ? h("iframe", { class: "pdfframe", src: u, title: name }) : h("div", { class: "pdfpages" }, h("p", { class: "pdfmsg", text: t("pdfOpening") }));
+    const close = () => {
+      if (own && pagesView.paint && body.querySelector("canvas") && Math.abs(body.scrollTop - (life.top || 0)) > 2) { // the editor goes on at the page seen last
+        const i = pageAt(body);
+        if (Doc.pages[i]) { life.at = i; if (Doc.cur !== i) { Doc.cur = i; pagesView.paint(); } }
+      }
+      if (own) flyPage(view, body, life, true); life.stop = true; if (pagesView.preview === close) pagesView.preview = null; for (const f of life.ends) try { f(); } catch { /* */ } layerClose(close); App.screenOut(view); if (u) URL.revokeObjectURL(u); };
+    const body = u ? h("iframe", { class: "pdfframe", src: u, title: name }) : h("div", { class: "pdfpages" }, h("p", { class: "sr", role: "status", text: t("pdfOpening") }), (own ? Doc.pages : [0, 1]).map((p) => {
+      const el = h("div", { class: "pdfpage blank load" }), k = p && (p.pdf ? p.shape : p.out && p.out.w / p.out.h);
+      if (k) el.style.aspectRatio = String(k);
+      return el;
+    }));
+    // below: on to other apps or the own server; the open document goes the
+    // same way as from its own screen (there it can be saved too)
+    const up = Upload.active(), big = (kind, ic, key, fn) => h("button", { class: "btn big " + kind, type: "button", disabled: !blob, onclick: fn }, icon(ic), h("span", { text: t(key) }));
+    const asFile = () => new File([blob], name, { type: "application/pdf" });
+    const ways = own ? [up ? big("tonal", "upload", "upload", () => uploadPdf({ blob, name })) : big("tonal", "download", "save", () => savePdf({ blob, name })),
+        big("primary", "shareSheet", "share", () => sharePdf({ blob, name }))]
+      : [up ? big("tonal", "upload", "upload", () => uploadFile(asFile())) : null,
+        big("primary", "shareSheet", "share", async () => { const x = canShare() ? await shareFile(asFile()) : "none"; if (x && x !== "ok" && x !== "AbortError" && await pdfNoShare()) download(blob, name); })].filter(Boolean);
+    close.keys = (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "p") { ev.preventDefault(); if (blob) printPdf(blob); } };
+    const printBtn = u ? null : ibtn("print", t("print"), () => printPdf(blob));
+    if (printBtn) printBtn.disabled = !blob;
     const view = h("div", { class: "screen preview", role: "dialog", "aria-modal": "true", "aria-label": name },
       h("div", { class: "topbar" }, ibtn("back", t("back"), () => close()), h("span", { class: "title", text: name }),
-        h("button", { class: "btn primary closebtn", type: "button", onclick: () => close() }, icon("close"), h("span", { text: t("close") }))),
-      body);
-    document.body.append(view);
+        // (the browser's own viewer has a print button)
+        printBtn,
+        // (the open document has it in the editor)
+        own ? null : ibtn("info", t("pdfFacts"), () => { App.fileFacts(blob, name).catch(() => toast(t("pdfUnreadable"), "err", 6000)); }, "aboutfile")),
+      body, ways.length ? h("div", { class: "bottom" }, h("div", { class: "row2" }, ways)) : null);
+    App.screenIn(view);
+    if (!u) life.ends.push(whereTag(view, body, own), readMode(view, body, () => !!blob));
+    if (own) { pagesView.preview = close; life.at = Doc.cur; toPage(body, life); life.flight = flyPage(view, body, life); }
+    life.ends.push(holdStill(view));
     layerOpen(close);
-    if (!u) drawPdf(blob, body, life).catch(() => { if (!life.stop) body.replaceChildren(h("p", { class: "pdfmsg", text: t("pdfUnreadable") })); });
+    const draw = () => drawPdf(blob, body, life).catch(() => { if (!life.stop) body.replaceChildren(h("p", { class: "pdfmsg", text: t("pdfUnreadable") })); });
+    if (made) made.then(async (r) => { await life.flight; return r; }).then((r) => {
+      if (life.stop) return;
+      if (!r) { close(); return; } // failed, or reading the text was stopped
+      blob = r.blob; name = r.name;
+      for (const b of [printBtn, ...ways]) b.disabled = false;
+      draw();
+    });
+    else if (!u) draw();
   }
   // pdf.js: the pages one under the other, each drawn when it comes into
   // view; a double tap zooms in (and out again)
-  let pdfjs = null;
   async function drawPdf(blob, box, life) {
-    if (!pdfjs) {
-      pdfjs = await import(new URL("vendor/pdfjs/pdf.min.mjs", document.baseURI).href);
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", document.baseURI).href;
-    }
+    const pdfjs = await App.pdfjs();
     const data = new Uint8Array(await blob.arrayBuffer());
     if (life.stop) return;
     const task = pdfjs.getDocument({ data, isEvalSupported: false, wasmUrl: new URL("vendor/pdfjs/wasm/", document.baseURI).href });
@@ -105,11 +383,15 @@
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const pg = await doc.getPage(i), vp = pg.getViewport({ scale: 1 });
-      const c = h("canvas", { class: "pdfpage", "aria-label": t("pageN", { n: i }) });
+      const c = h("canvas", { class: "pdfpage load", "aria-label": t("pageN", { n: i }) });
       c.style.aspectRatio = vp.width + " / " + vp.height;
       pages.push({ pg, c, w: 0 });
     }
+    const top = box.scrollTop, moved = Math.abs(top - (life.top || 0)) > 2; // scrolled meanwhile: stay there
+    if (life.pic && pages[life.at]) life.pic(pages[life.at].c); // seen until it is drawn
     box.replaceChildren(...pages.map((p) => p.c));
+    if (moved) box.scrollTop = top; else toPage(box, life);
+    if (box.where) box.where();
     let zoom = 1;
     const draw = async (p) => {
       const w = Math.round(Math.min(2400, p.c.clientWidth * Math.min(2, devicePixelRatio || 1)));
@@ -117,7 +399,7 @@
       p.busy = true;
       const vp = p.pg.getViewport({ scale: w / p.pg.getViewport({ scale: 1 }).width });
       const off = document.createElement("canvas"); off.width = Math.round(vp.width); off.height = Math.round(vp.height);
-      try { await p.pg.render({ canvasContext: off.getContext("2d"), viewport: vp }).promise; p.c.width = off.width; p.c.height = off.height; p.c.getContext("2d").drawImage(off, 0, 0); p.w = w; } catch { /* stays empty */ }
+      try { await p.pg.render({ canvasContext: off.getContext("2d"), viewport: vp }).promise; p.c.width = off.width; p.c.height = off.height; p.c.getContext("2d").drawImage(off, 0, 0); p.w = w; p.c.classList.remove("load"); p.c.style.background = ""; } catch { /* stays empty */ }
       p.busy = false;
     };
     const seen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) draw(pages.find((p) => p.c === e.target)); }, { root: box, rootMargin: "100% 0px" });
@@ -128,24 +410,29 @@
     box.addEventListener("pointerup", (ev) => {
       if (ev.timeStamp - lastTap > 300) { lastTap = ev.timeStamp; return; }
       lastTap = 0;
-      const r = box.getBoundingClientRect(), fx = (box.scrollLeft + ev.clientX - r.left) / box.scrollWidth, fy = (box.scrollTop + ev.clientY - r.top) / box.scrollHeight;
+      // where in the box (which may be turned, see holdStill)
+      const r = box.getBoundingClientRect(), on = ev.target.closest(".pdfpage");
+      const x = on ? on.offsetLeft - box.offsetLeft + ev.offsetX - box.scrollLeft : box.clientWidth / 2, y = on ? on.offsetTop - box.offsetTop + ev.offsetY - box.scrollTop : box.clientHeight / 2;
+      const fx = (box.scrollLeft + x) / box.scrollWidth, fy = (box.scrollTop + y) / box.scrollHeight;
       zoom = zoom === 1 ? 2.5 : 1;
       box.classList.toggle("zoomed", zoom > 1);
       box.style.setProperty("--z", zoom);
-      box.scrollLeft = fx * box.scrollWidth - (ev.clientX - r.left); box.scrollTop = fy * box.scrollHeight - (ev.clientY - r.top);
+      box.scrollLeft = fx * box.scrollWidth - x; box.scrollTop = fy * box.scrollHeight - y;
       pages.forEach((p) => { p.w = 0; });
       for (const p of pages) { const pr = p.c.getBoundingClientRect(); if (pr.bottom > r.top - r.height && pr.top < r.bottom + r.height) draw(p); }
     });
   }
   // a PDF from the device: the system's file picker (recent files first on
   // Android; in the downloads folder, where ours go, on desktop Chrome)
-  const pdfInput = h("input", { type: "file", accept: "application/pdf", hidden: true, onchange: () => { const f = pdfInput.files[0]; pdfInput.value = ""; if (f) showPdf(f, f.name); } });
-  async function openPdf() {
+  // Several at once are put together. add: behind the open pages
+  let pdfAdds = false;
+  const pdfInput = h("input", { type: "file", accept: "application/pdf", multiple: true, hidden: true, onchange: () => { const fs = [...pdfInput.files]; pdfInput.value = ""; if (fs.length) App.openPdfs(fs, pdfAdds); } });
+  async function openPdf(add) {
+    pdfAdds = add;
     if (window.showOpenFilePicker && matchMedia("(pointer: fine)").matches) {
       try {
-        const [hd] = await window.showOpenFilePicker({ id: "pdfs", startIn: "downloads", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }], excludeAcceptAllOption: true });
-        const f = await hd.getFile();
-        showPdf(f, f.name);
+        const hds = await window.showOpenFilePicker({ id: "pdfs", multiple: true, startIn: "downloads", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }], excludeAcceptAllOption: true });
+        App.openPdfs(await Promise.all(hds.map((x) => x.getFile())), add);
       } catch (e) { if (e && e.name !== "AbortError") pdfInput.click(); }
       return;
     }
@@ -156,56 +443,99 @@
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
+  // On a computer, where the browser can: the system's "Save as" (folder and
+  // name). A file handle, null (not wanted after all) or false: an ordinary download
+  async function saveAs(name) {
+    if (!window.showSaveFilePicker || !matchMedia("(pointer: fine)").matches) return false;
+    try { return await window.showSaveFilePicker({ id: "pdfs", startIn: "downloads", suggestedName: name, types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }] }); } catch (e) { return e && e.name === "AbortError" ? null : false; }
+  }
   // save and share are equal ways out; after one, the other is still offered
   // (with the same PDF)
   async function savePdf(r, done = new Set()) {
     if (!Doc.pages.length) return;
     try {
+      // asked first: the browser allows it only right after the click
+      const to = await saveAs(r ? r.name : pdfName());
+      if (to === null) return;
       r = r || await makePdf();
       if (!r) return;
-      download(r.blob, r.name);
-      counted(r.name);
+      const was = r.name;
+      if (to) {
+        const w = await to.createWritable();
+        await w.write(r.blob);
+        await w.close();
+        r = { ...r, name: to.name };
+      } else App.download(r.blob, r.name);
+      counted(was);
       done.add("saved");
       await afterExport(r, "saved", done);
-    } catch (e) { busy(false); toast(t("pdfFailed") + " " + (e.message || ""), "err", 6000); }
+    } catch (e) { busy(false); pdfError(e); }
   }
   async function sharePdf(r, done = new Set()) {
     if (!Doc.pages.length) return;
-    if (!canShare()) { // e.g. most desktop browsers: no sharing of files
-      if (await modal({ title: t("share"), body: h("p", { text: t("shareUnsupported") }), buttons: [{ label: t("savePdf"), icon: "download", kind: "primary", value: true }, { label: t("cancel"), value: false }] })) savePdf(r, done);
-      return;
-    }
-    try { r = r || await makePdf(); } catch (e) { busy(false); toast(t("pdfFailed") + " " + (e.message || ""), "err", 6000); return; }
+    if (!canShare()) { if (await pdfNoShare()) savePdf(r, done); return; }
+    try { r = r || await makePdf(); } catch (e) { busy(false); pdfError(e); return; }
     if (!r) return;
-    const data = { files: [new File([r.blob], r.name, { type: "application/pdf" })], title: r.name.replace(/\.pdf$/i, "") };
+    const res = await shareFile(new File([r.blob], r.name, { type: "application/pdf" }));
+    if (res === "ok") { counted(r.name); done.add("shared"); await afterExport(r, "shared", done); }
+    else if (res && res !== "AbortError" && await pdfNoShare()) savePdf(r, done);
+  }
+  // No share sheet here (many browsers on a computer), or it refused: said
+  // the same way behind every share button, with what works instead
+  const noShare = (key, buttons) => modal({ title: t("share"), body: h("p", { text: t(key) }), buttons });
+  const pdfNoShare = () => noShare("noSharePdf", [{ label: t("savePdf"), icon: "download", kind: "primary", value: true }]);
+  // a text or a link: "ok", or null
+  async function shareText(data, key, copyKey) {
+    if (navigator.share) try { await navigator.share(data); return "ok"; } catch (e) { if (e.name === "AbortError") return null; }
+    const s = data.url || data.text;
+    const v = await noShare(key, [{ label: t(copyKey), icon: "copy", kind: "primary", value: "copy" }, { label: t("byMail"), icon: "mail", kind: "tonal", value: "mail" }]);
+    if (v === "copy") copy(s, copyKey === "copyLink" ? "copied" : "textCopied");
+    if (v === "mail") mail(data.title, data.url ? data.text + "\n" + data.url : s);
+    return null;
+  }
+  async function copy(s, said) { try { await navigator.clipboard.writeText(s); toast(t(said), "ok"); } catch { toast(t("copyFailed"), "err"); } }
+  // an e-mail's address takes only so much text: a long one is copied, to be pasted there
+  async function mail(subject, s) {
+    const url = (body) => "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body.replace(/\n/g, "\r\n"));
+    let u = url(s);
+    if (u.length > 1900) {
+      try { await navigator.clipboard.writeText(s); } catch { toast(t("copyFailed"), "err"); return; }
+      u = url("");
+      toast(t("mailPaste"), "", 9000);
+    }
+    const a = h("a", { href: u, hidden: true });
+    document.body.append(a); a.click(); a.remove();
+  }
+  // the share sheet with a PDF: "ok", the error's name, or null (not wanted after all)
+  async function shareFile(f) {
+    const data = { files: [f], title: f.name.replace(/\.pdf$/i, "") };
     const go = async () => {
       try { await navigator.share(data); return "ok"; } catch (e) { return e.name; }
     };
     let res = await go();
     // making the PDF took longer than the browser's tap allowance: one more tap
     if (res === "NotAllowedError") {
-      if (!(await modal({ title: t("pdfReady"), body: h("p", { text: r.name + " · " + size(r.blob.size) }), buttons: [{ label: t("share"), icon: "shareSheet", kind: "primary", value: true }, { label: t("cancel"), value: false }] }))) return;
+      if (!(await modal({ title: t("pdfReady"), body: h("p", { text: f.name + " · " + size(f.size) }), buttons: [{ label: t("share"), icon: "shareSheet", kind: "primary", value: true }] }))) return null;
       res = await go();
     }
-    if (res === "ok") { counted(r.name); done.add("shared"); await afterExport(r, "shared", done); }
-    else if (res !== "AbortError") toast(t("shareFailed"), "err", 6000);
+    return res;
   }
   // to the user's own server (Settings → Upload), instead of saving
   async function uploadPdf(r, done = new Set()) {
     if (!Doc.pages.length) return;
-    try { r = r || await makePdf(); } catch (e) { busy(false); toast(t("pdfFailed") + " " + (e.message || ""), "err", 6000); return; }
+    try { r = r || await makePdf(); } catch (e) { busy(false); pdfError(e); return; }
     if (!r) return;
     const pdf = new File([r.blob], r.name, { type: "application/pdf" });
     let where;
     try {
       const photos = [];
-      if (Upload.photos()) for (let i = 0; i < Doc.pages.length; i++) photos.push(await pageFile(Doc.pages[i], i, true));
+      if (Upload.photos()) for (let i = 0; i < Doc.pages.length; i++) photos.push(...photoFiles(Doc.pages[i], i));
       busy(true, t("uploading"), { progress: 0 });
       where = await Upload.upload(t, pdf, photos, (x) => busy(true, t("uploading"), { progress: x }), r.sent = r.sent || new Map());
     } catch (e) {
       busy(false);
       const v = await modal({ title: t("uploadFailed"), body: h("p", { text: e.message }), buttons: [
-        { label: t("retry"), kind: "primary", value: "again", icon: "refresh" }, { label: t("saveOnDevice"), kind: "tonal", value: "save", icon: "download" }, { label: t("cancel"), value: null }], stack: true });
+        { label: t("retry"), kind: "primary", value: "again", icon: "refresh" }, { label: t("saveOnDevice"), kind: "tonal", value: "save", icon: "download" }] });
       if (v === "again") return uploadPdf(r, done);
       if (v === "save") return savePdf(r, done);
       return;
@@ -223,21 +553,21 @@
       h("p", { class: "muted", text: t("pdfInfo", { n: Doc.pages.length, size: size(r.blob.size) }) + (S.ocr && Doc.pages.some((p) => p.out && p.out.ocr && p.out.ocr.lines.length) ? " · " + t("pdfSearchable") : "") }),
       where ? h("p", { class: "muted upwhere", text: where }) : null);
     const up = Upload.active();
-    // done first; the other way out of the app; then, quietly: keep editing, or the same again
+    // done first; the other way out of the app; then, quietly, the same again
     // with Upload on, it takes the place of saving (saving stays, quietly)
     const second = how !== "shared" ? { label: t("share"), kind: "tonal", value: "share", icon: "shareSheet" }
       : up ? { label: t("upload"), kind: "tonal", value: "upload", icon: "upload" } : { label: t("save"), kind: "tonal", value: "save", icon: "download" };
     const v = await modal({ title: t(how === "shared" ? "doneShared" : how === "uploaded" ? "doneUploaded" : "doneSaved"), body: text,
       buttons: [{ label: t("done"), kind: "primary", value: "new", icon: "check" }, second,
-        { label: t("keepDoc"), value: "keep" },
         how === "shared" ? { label: t("shareAgain"), value: "share" } : null,
         up && how !== "saved" ? { label: t("saveOnDevice"), value: "save" } : null,
-        { label: t("pagesAsImages"), value: "images" }], stack: true });
+        { label: t("pagesAsImages"), value: "images" }] });
     if (v === "images") { await pagesAsImages(); return afterExport(r, how, done, where); }
     if (v === "share") return sharePdf(r, done);
     if (v === "upload") return uploadPdf(r, done);
     if (v === "save") return savePdf(r, done);
-    if (v === "keep") { saveDoc(); return; } // open again: kept over a reload
+    if (v !== "new") { saveDoc(); return; } // closed: back to the open document (kept over a reload)
+    if (pagesView.preview) pagesView.preview(); // (what is on top first)
     clearDoc(); if (pagesView.close) pagesView.close(); home();
     afterDone();
   }
@@ -246,8 +576,9 @@
   function afterDone() {
     const n = Store.get("doneCount", 0) + 1;
     Store.set("doneCount", n);
+    paintHome();
     if (Install.can()) setTimeout(() => toast(t("doneInstall"), "", 9000, { label: t("install"), run: () => Install.run() }), 500);
-    else if (n === 2 || n % 5 === 0) setTimeout(() => toast(t("doneRecommend"), "", 9000, { label: t("recommend"), run: shareApp }), 500);
+    else if (n === 2 || n % 5 === 0) setTimeout(() => toast(t("doneRecommend"), "", 9000, { label: t("share"), run: shareApp }), 500);
   }
 
   // ------------------------------------------------------------ add pages
@@ -267,10 +598,32 @@
       if (r === true) added++;
     }
     if (added) pages();
+    App.screenLet();
   }
   // a new page from a photo; true when one was made, "again" (another
   // photo), "stop" (closed)
   async function addPage(src, opt = {}) {
+    // a photo of our own camera is nowhere else: kept until it is a page (or not wanted)
+    const mine = opt.from === "camera" || opt.from === "left";
+    if (mine) keepShot(src);
+    const r = await photoToPage(src, opt);
+    if (mine) { if (r !== true) keepShot(null); else storeAll().then((ok) => { if (ok) keepShot(null); }); }
+    return r;
+  }
+  // the photo found at the start (the app was ended while it was open)
+  async function takeLeft() {
+    const src = Shot.left;
+    Shot.left = null;
+    paintHome();
+    if (await addPage(src, { from: "left" }) === true) pages();
+    App.screenLet();
+  }
+  function dropLeft() {
+    const src = Shot.left;
+    Shot.left = null; keepShot(null); paintHome();
+    toast(t("photoDropped"), "", 5000, () => { Shot.left = src; keepShot(null); paintHome(); });
+  }
+  async function photoToPage(src, opt) {
     let found = null;
     if (!S.review) {
       busy(true, t("pageFinding"));
@@ -317,6 +670,8 @@
   // ------------------------------------------------------------ settings
   // jump: the setting to show (scrolled to and marked): "dpi", "ocr", "legal"
   async function settings(jump) {
+    Store.set("tipHome", true); // found: no need to point at them
+    if (Home.tip) { Home.tip = false; paintHome(); }
     const seg = (name, value, opts, onchange) => h("div", { class: "seg wide", role: "radiogroup", "aria-label": name },
       ...opts.map(([v, label]) => {
         const b = h("button", { type: "button", role: "radio", "aria-checked": String(v === value), class: v === value ? "on" : "", text: label,
@@ -332,10 +687,10 @@
     const section = (label, ic, note) => h("h3", { class: "setsection" }, h("span", { text: label }), note ? h("small", { class: "setnote", text: note }) : null);
     // Upload: its own sheet (upload.js); here only where it goes
     function upRow() {
-      const sub = h("small", { class: "muted", text: Upload.label(t) });
-      return h("button", { class: "setrow setlink", type: "button", "data-key": "upload", onclick: async () => {
-        if (await Upload.edit({ h, t, modal, icon })) { sub.textContent = Upload.label(t); if (pagesView.paint) pagesView.paint(); }
-      } }, h("span", { class: "settext" }, h("b", { text: t("upTitle") }), sub), icon("chevronDown"));
+      const say = () => (Upload.active() ? t("upOn", { to: Upload.label(t) }) : t("upHint")), sub = h("small", { class: "muted", text: say() });
+      return h("button", { class: "setrow setlink upload", type: "button", "data-key": "upload", onclick: async () => {
+        if (await Upload.edit({ h, t, modal, icon })) { sub.textContent = say(); if (pagesView.paint) pagesView.paint(); }
+      } }, h("span", { class: "featic", "aria-hidden": "true", html: ICONS.upload }), h("span", { class: "settext" }, h("b", { text: t("upTitle") }), sub), icon("chevronDown"));
     }
     // the file name: a pattern, its parts inserted with a tap (no braces to
     // type on a phone), the next name shown below
@@ -376,8 +731,8 @@
       PHONE ? sw(t("setQuick"), t("setQuickHint"), S.quick, (v) => { S.quick = v; Store.set("quick", v); }) : null,
       group(t("setLang"), "", seg(t("setLang"), S.lang, [["auto", t("auto")], ["de", "Deutsch"], ["en", "English"]], (v) => { S.lang = v; Store.set("lang", v); reload = true; })),
       group(t("setTheme"), "", seg(t("setTheme"), S.theme, [["auto", t("auto")], ["light", t("light")], ["dark", t("dark")]], (v) => { S.theme = v; Store.set("theme", v); applyTheme(); })),
-      Install.can() ? h("button", { class: "btn", type: "button", onclick: () => Install.run() }, icon("install"), h("span", { text: t("install") })) : null,
-      h("button", { class: "linkbtn", type: "button", onclick: shareApp, text: t("recommendApp") }),
+      Install.can() ? h("button", { class: "btn tonal", type: "button", onclick: () => Install.run() }, icon("install"), h("span", { text: t("install") })) : null,
+      h("button", { class: "btn tonal", type: "button", onclick: shareApp }, icon("shareSheet"), h("span", { text: t("shareApp") })),
       // privacy, imprint, terms: also here (with quick start the start screen is skipped)
       h("div", { class: "setlegal", "data-key": "legal" }, legalLinks()));
     const onOpen = () => {
@@ -385,9 +740,9 @@
       if (!el) return;
       setTimeout(() => { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1800); }, 250);
     };
-    await modal({ title: t("settings"), body, buttons: [{ label: t("close"), kind: "primary", value: true }], wide: true, onOpen, size: jump ? "l" : undefined });
+    await modal({ title: t("settings"), body, buttons: [], wide: true, onOpen, size: jump ? "l" : undefined });
     // a new resolution: the pages of the open document are made again with it
-    const redo = Doc.pages.filter((p) => p.out && (p.dpi !== S.dpi || (p.paper || "a4") !== S.paper));
+    const redo = Doc.pages.filter((p) => p.out && !p.pdf && (p.dpi !== S.dpi || (p.paper || "a4") !== S.paper));
     if (redo.length) {
       for (let i = 0; i < redo.length; i++) {
         busy(true, t("pagesRedo", { i: i + 1, c: redo.length }));
@@ -398,14 +753,13 @@
     }
     if (reload) { await pagesMade(); if (!(await storeAll())) { toast(t("reloadLater"), "err", 8000); return; } sessionStorage.setItem("scandoc.view", pagesView.paint ? "pages" : ""); location.reload(); }
   }
-  async function about() {
-    const body = h("div", { class: "prose" },
-      h("p", { text: t("privacy1") }), h("p", { text: t("privacy2") }), h("p", { text: t("privacy3") }),
-      h("p", {}, h("a", { href: "legal/privacy.html", text: t("privacyFull"), onclick: (ev) => { ev.preventDefault(); legal("privacy"); } })),
-      h("p", {}, h("a", { href: "legal/licenses.html", text: t("licenses"), onclick: (ev) => { ev.preventDefault(); legal("licenses"); } })),
-      legalLinks());
-    await modal({ title: t("privacyTitle"), body, buttons: [{ label: t("close"), kind: "primary", value: true }], wide: true });
-  }
+  // what ScanDoc does, in short points: the promises first (the line on the
+  // start screen shows some of them; a tap opens all), then the features
+  const TRUST = [["phone", "trustLocal"], ["offline", "trustOffline"], ["eyeOff", "trustNoTrack"], ["userOff", "trustNoAccount"]];
+  const FEATS = [["pageFind", 1], ["text", 2], ["invert", 3], ["edit", 4], ["shareSheet", 5], ["picture", 6], ["lock", 7], ["install", 8]];
+  const point = (ic, title, text) => h("li", null, h("span", { class: "featic", "aria-hidden": "true", html: ICONS[ic] }), h("div", null, h("b", { text: t(title) }), h("span", { class: "muted", text: t(text) })));
+  const allFeats = async () => { if (await modal({ title: t("featTitle"), wide: true, buttons: [{ label: t("shareApp"), kind: "primary", value: true, icon: "shareSheet" }],
+    body: h("ul", { class: "featlist" }, TRUST.map(([ic, k]) => point(ic, k, k + "Text")), FEATS.slice(0, 6).map(([ic, n]) => point(ic, "f" + n, "f" + n + "t"))) })) shareApp(); };
 
   // ------------------------------------------------------------ install
   // Chrome/Edge/Samsung: the browser's own prompt (beforeinstallprompt);
@@ -428,7 +782,7 @@
       if (ios) {
         await modal({ title: t("installTitle"), body: h("ol", { class: "steps" },
           h("li", {}, h("span", { text: t("iosStep1") }), h("span", { class: "inlineic", html: ICONS.shareSheet })),
-          h("li", { text: t("iosStep2") }), h("li", { text: t("iosStep3") })), buttons: [{ label: t("ok"), kind: "primary", value: true }] });
+          h("li", { text: t("iosStep2") }), h("li", { text: t("iosStep3") })), buttons: [{ label: t("ok"), kind: "primary", value: true, icon: "check" }] });
       }
     },
   };
@@ -436,16 +790,17 @@
   addEventListener("appinstalled", () => { Install.ev = null; toast(t("installed"), "ok"); paintHome(); });
 
   // ------------------------------------------------------------ drag and drop
-  // files from outside (dropped, sent to ScanDoc, opened with it): a PDF
-  // is shown, photos become pages
-  function takeFiles(fs) {
-    const pdf = fs.find((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
-    if (pdf) showPdf(pdf, pdf.name); else if (fs.length) addFiles(fs, "share");
+  // files from outside (dropped, sent to ScanDoc, opened with it): PDFs are
+  // opened (in the open document: added), photos become pages
+  async function takeFiles(fs) {
+    const pdfs = fs.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name || "")), rest = fs.filter((f) => !pdfs.includes(f));
+    if (pdfs.length && !(await App.openPdfs(pdfs, !!pagesView.paint))) return;
+    if (rest.length) addFiles(rest, "share");
   }
   // photos sent to the app go through the editor, or are asked for first
   async function takeShared(fs) {
     const pdf = fs.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
-    if (fs.length && !pdf && !S.review && !(await modal({ title: t("sharedTitle"), body: h("p", { text: t("sharedText", { n: fs.length }) }), buttons: [{ label: t("sharedAdd"), kind: "primary", value: true }, { label: t("cancel"), value: false }] }))) return;
+    if (fs.length && !pdf && !S.review && !(await modal({ title: t("sharedTitle"), body: h("p", { text: t("sharedText", { n: fs.length }) }), buttons: [{ label: t("sharedAdd"), kind: "primary", value: true, icon: "plus" }] }))) return;
     takeFiles(fs);
   }
   // shared to the app: the service worker kept the files in its inbox
@@ -480,18 +835,32 @@
       app.replaceChildren(Home.el);
       dropTarget(Home.el);
     }
-    const n = Doc.pages.length;
+    const n = Doc.pages.length, last = Doc.pages[n - 1];
+    if (last && last.pdf && !last.thumb && !last.thumbP) App.pdfLook(last, "thumb").then((made) => { if (made && Doc.pages.includes(last)) { storePage(last); paintHome(); } });
     const resume = n ? h("div", { class: "card resume" },
       h("button", { class: "resopen", type: "button", onclick: pages },
-        h("span", { class: "resthumb" }, h("img", { src: Doc.pages[n - 1].thumb, alt: "" })),
+        h("span", { class: "resthumb" + (last.thumb ? "" : " load") }, h("img", { src: last.thumb || "", alt: "" })),
         h("span", { class: "restext" }, h("b", { text: t("resumeTitle") }), h("small", { class: "muted", text: t("resumeText", { n }) }))),
       ibtn("trash", t("discardTitle"), discardDoc)) : null;
+    // a photo that was open when the app was ended
+    const left = Shot.left ? h("div", { class: "card resume" },
+      h("button", { class: "resopen left", type: "button", onclick: takeLeft },
+        h("span", { class: "restext" }, h("b", { text: t("leftTitle") }), h("small", { class: "muted", text: t("leftText") }))),
+      ibtn("trash", t("discardPhoto"), dropLeft)) : null;
     // a document to continue: no install card (the hero would be pushed off)
-    const inst = !n && Install.can() && !Home.noInstall ? h("div", { class: "card install" },
+    const inst = !n && !left && Install.can() && !Home.noInstall ? h("div", { class: "card install" },
       h("span", { class: "instic", html: ICONS.install }),
       h("span", { class: "restext" }, h("b", { text: t("installTitle") }), h("small", { class: "muted", text: t("installText") })),
       h("button", { class: "btn primary small", type: "button", text: t("install"), onclick: () => Install.run() }),
       ibtn("close", t("notNow"), () => { Home.noInstall = true; paintHome(); }, "small")) : null;
+    // once, after the first finished document and when nothing else is up:
+    // there are settings
+    if (!n && !left && !inst && !Store.get("tipHome", false) && Store.get("doneCount", 0)) { Home.tip = true; Store.set("tipHome", true); }
+    const tip = Home.tip && !n && !left && !inst ? h("div", { class: "card resume tipset" },
+      h("button", { class: "resopen", type: "button", onclick: () => settings() },
+        h("span", { class: "instic", html: ICONS.settings }),
+        h("span", { class: "restext" }, h("b", { text: t("tipSetTitle") }), h("small", { class: "muted", text: t("tipSetText") }))),
+      ibtn("close", t("notNow"), () => { Home.tip = false; paintHome(); }, "small")) : null;
     Home.el.replaceChildren(
       h("header", { class: "topbar" }, h("span", { class: "brand" }, h("img", { src: "icons/icon.svg", alt: "", width: 28, height: 28 }), h("b", { text: t("appName") })),
         h("span", { class: "topend" }, ghLink("ibtn ghtop"), ibtn("settings", t("settings"), settings))),
@@ -499,16 +868,17 @@
         heroArt(),
         h("h1", { text: t("heroTitle") }),
         h("p", { class: "muted", text: t("heroText") })),
-      h("div", { class: "homecards" }, resume, inst),
+      h("div", { class: "homecards" }, left, resume, inst, tip),
       h("div", { class: "homeactions" },
         h("button", { class: "btn primary big", type: "button", onclick: camera }, icon("camera"), h("span", { text: t("scanCamera") })),
         h("button", { class: "btn big", type: "button", onclick: () => pickInput.click() }, icon("picture"), h("span", { text: t("pickPhotos") })),
         h("div", { class: "homemore" }, h("small", { class: "muted drophint", text: t("dropHint") }),
-          h("button", { class: "linkbtn small", type: "button", onclick: openPdf }, icon("eye"), h("span", { text: t("openPdf") })))),
+          h("div", { class: "pdflinks" },
+            h("button", { class: "linkbtn small", type: "button", onclick: () => openPdf(false) }, icon("doc"), h("span", { text: t("openPdf") }))))),
       h("footer", { class: "promise" },
-        // one quiet line of promises; tap it for the details
-        h("button", { class: "trust", type: "button", onclick: about, "aria-label": [t("promiseLocal"), t("promiseOffline"), t("promiseNoTrack"), t("promiseFree")].join(", ") },
-          icon("lock"), ["trustLocal", "trustOffline", "trustNoTrack", "trustNoAccount"].map((k, i) => [i ? h("i", { "aria-hidden": "true", text: "·" }) : null, h("span", { text: t(k) })]).flat().filter(Boolean)),
+        // "Features: …", a link with a few of them behind; a tap opens all
+        h("button", { class: "trust", type: "button", onclick: allFeats, "aria-haspopup": "dialog" }, h("b", { text: t("trustLink") }),
+          ["trustLocal", "trustOffline", "trustNoAccount"].map((k, i) => [i ? h("i", { "aria-hidden": "true", text: "·" }) : null, h("span", { text: t(k) })]).flat().filter(Boolean)),
         legalLinks()));
     const side = sidePanels();
     Home.el.classList.toggle("withpromo", side.some((x) => x.tagName === "ASIDE"));
@@ -518,13 +888,13 @@
   // throw the unsaved document away (asks first)
   // no question first: the toast brings the document back
   async function discardDoc() {
-    const keep = { pages: Doc.pages.slice(), cur: Doc.cur, name: Doc.name, auto: Doc.auto };
+    const keep = { pages: Doc.pages.slice(), cur: Doc.cur, name: Doc.name, auto: Doc.auto, pdfName: Doc.pdfName };
     clearDoc();
     if (pagesView.close) pagesView.close();
     paintHome();
     toast(t("discarded"), "", 8000, () => {
       if (Doc.pages.length) return; // a new document was started meanwhile
-      Doc.name = keep.name; Doc.auto = keep.auto;
+      Doc.name = keep.name; Doc.auto = keep.auto; Doc.pdfName = keep.pdfName;
       Doc.pages = keep.pages;
       Doc.cur = keep.cur;
       for (const p of Doc.pages) { urls(p); storePage(p); }
@@ -536,7 +906,7 @@
   }
   // imprint, privacy, terms (static pages, German and English)
   const LEGAL = [["imprint", "imprint"], ["privacy", "privacyTitle"], ["terms", "terms"], ["licenses", "licenses"]];
-  const legalLinks = () => h("nav", { class: "legal" }, LEGAL.slice(0, 3).map(([f, k]) =>
+  const legalLinks = () => h("nav", { class: "legal", "aria-label": t("legalTitle") }, LEGAL.slice(0, 3).map(([f, k]) =>
     h("a", { href: "legal/" + f + ".html", text: t(k), onclick: (ev) => { if (!LegalTT && window.trustedTypes) return; ev.preventDefault(); legal(f); } })));
 
   // the legal pages, shown in a sheet: our own static pages, parsed inert and
@@ -587,23 +957,16 @@
       if (to) jumpTo(to);
     };
     const jumpTo = (l) => { if (l === "de" || l === "en") { if (shown !== l) { shown = l; open(file); } return; } const sec = doc.querySelector("#legal-" + l), sc = doc.closest(".sheetbody"); if (sec && sc) sc.scrollTo({ top: sec.offsetTop - sc.offsetTop - 8, behavior: "smooth" }); };
-    await modal({ title: t("legalTitle"), body, size: matchMedia("(min-width: 700px) and (min-height: 560px)").matches ? "m" : "l", buttons: [{ label: t("close"), kind: "primary", value: true }],
+    await modal({ title: t("legalTitle"), body, size: matchMedia("(min-width: 700px) and (min-height: 560px)").matches ? "m" : "l", buttons: [],
       onOpen: (a) => {
         // the language switch beside the title, in one row
-        const t2 = a.box.querySelector("h2");
-        if (t2) { const row = h("div", { class: "sheethead" }); t2.replaceWith(row); row.append(t2, langs); } else a.box.prepend(langs);
+        a.box.querySelector(".sheetx").before(langs);
         open(file, jump);
       } });
   }
   const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
-  // tell others about ScanDoc: the share sheet with the link, else copy it
-  async function shareApp() {
-    const url = appUrl();
-    if (navigator.share) {
-      try { await navigator.share({ title: t("appName"), text: t("shareAppText"), url }); return; } catch (e) { if (e.name === "AbortError") return; }
-    }
-    try { await navigator.clipboard.writeText(url); toast(t("copied")); } catch { toast(url, "", 8000); }
-  }
+  // tell others about ScanDoc
+  const shareApp = () => shareText({ title: t("appName"), text: t("shareAppText"), url: appUrl() }, "noShareLink", "copyLink");
   // desktop, right half: two panels on top of each other. "Best on your
   // phone" on top; closed, the features below show. Each closed panel
   // leaves a tab at the edge that brings it to the front again.
@@ -622,14 +985,12 @@
     h("button", { class: "btn small", type: "button", onclick: shareApp }, icon("shareSheet"), h("span", { text: t("shareApp") })));
   // what ScanDoc does, in eight short points
   function featPanel() {
-    const items = [["pageFind", 1], ["text", 2], ["invert", 3], ["rotateRight", 4], ["shareSheet", 5], ["picture", 6], ["lock", 7], ["install", 8]];
     return h("aside", { class: "promo feat", "aria-label": t("featTitle") },
       ibtn("close", t("notNow"), () => { Store.set("featHide", true); paintHome(); }, "promoclose"),
       h("div", { class: "promohead" },
         h("span", { class: "promobadge" }, icon("github"), h("span", { text: t("featBadge") })),
         h("h2", { text: t("featTitle") })),
-      h("ul", { class: "featlist" }, items.map(([ic, n]) => h("li", null, h("span", { class: "featic", html: ICONS[ic] }),
-        h("div", null, h("b", { text: t("f" + n) }), h("span", { class: "muted", text: t("f" + n + "t") }))))),
+      h("ul", { class: "featlist" }, FEATS.map(([ic, n]) => point(ic, "f" + n, "f" + n + "t"))),
       panelBtns());
   }
   // ScanDoc is made for the phone: the app in a phone, and the way to get it there
@@ -648,7 +1009,7 @@
     // a click: the code large, easier for the phone's camera
     const cv = h("button", { class: "qrbtn", type: "button", title: t("qrBig"), "aria-label": t("qrBig"),
       onclick: () => modal({ title: t("phoneTitle"), body: h("div", { class: "qrlarge" }, qrCanvas("qr big", 12), h("b", { class: "url", text: url.replace(/^https?:\/\//, "").replace(/\/$/, "") })),
-        buttons: [{ label: t("close"), kind: "primary", value: true }] }) }, qrCanvas("qr", 8));
+        buttons: [] }) }, qrCanvas("qr", 8));
     const box = h("aside", { class: "promo", "aria-label": t("phoneTitle") },
       ibtn("close", t("notNow"), () => { Store.set("promoHide", true); paintHome(); }, "promoclose"),
       // headline and text on top, the phone with its code in the middle,
@@ -703,7 +1064,7 @@
     try { sessionStorage.setItem("scandoc.updated", "1"); } catch { /* private mode: no note */ }
     location.reload();
   }
-  // after that reload: say why the app has just started again
+  // after that reload: a short note, with the version only when it is a new one
   function updateNote() {
     try {
       let is = sessionStorage.getItem("scandoc.updated");
@@ -713,9 +1074,10 @@
       if (localStorage.getItem("scandoc.version") == null) {
         const nav = performance.getEntriesByType("navigation")[0];
         is = is || (nav && nav.type === "reload" && navigator.serviceWorker && navigator.serviceWorker.controller);
-        localStorage.setItem("scandoc.version", JSON.stringify(VERSION));
       }
-      if (is) toast(t("updated", { v: VERSION }), "", 7000);
+      const was = localStorage.getItem("scandoc.version"), now = JSON.stringify(VERSION);
+      if (was !== now) localStorage.setItem("scandoc.version", now);
+      if (is) toast(t(was && was !== now ? "updatedTo" : "updated", { v: VERSION }), "ok", 4500);
     } catch { /* private mode */ }
   }
   function serviceWorker() {
@@ -756,12 +1118,14 @@
   async function boot() {
     await toFirstEntry();
     const saved = await Store.load();
+    if (saved && saved.shot) Shot.left = saved.shot;
     if (saved && saved.pages.length) {
       Doc.name = saved.name;
       // a document of 1.0 named by default: its counter still counts
       const old = !saved.auto && /^ScanDoc_(\d{4}-\d\d-\d\d)_(\d{3,})$/.exec(saved.name || "");
       Doc.auto = saved.auto || (old ? { key: "ScanDoc_" + old[1] + "_#", n: +old[2] } : null);
-      Doc.pages = saved.pages.map((p) => { const x = { ...p }; urls(x); return x; });
+      Doc.pdfName = saved.pdfName;
+      Doc.pages = saved.pages.map((p) => { const x = { ...p }; if (x.pdf) x.out = App.pdfOut(x); urls(x); return x; });
       Doc.cur = Doc.pages.length - 1;
       if (S.ocr) Doc.pages.forEach((p) => { if (p.out && !p.out.ocr) ocrStart(p); });
     }
@@ -773,10 +1137,10 @@
     // start parameters (manifest: ?source=pwa, shortcuts: ?profile=…): the
     // address stays clean; a profile opens the camera
     if (location.search) history.replaceState(null, "", location.pathname);
-    if (PROFILE) camera();
+    if (PROFILE && !Shot.left) camera();
     // quick start: straight into the camera (not with a document in progress
     // or when the app was opened for something else)
-    else if (S.quick && PHONE && !SHARED && !want && !Doc.pages.length) camera();
+    else if (S.quick && PHONE && !SHARED && !want && !Doc.pages.length && !Shot.left) camera();
     if (SHARED && window.caches) fromInbox().then(takeShared, () => {});
     // "Open with ScanDoc" on a computer (manifest file_handlers)
     if ("launchQueue" in window) window.launchQueue.setConsumer(async (p) => {
@@ -784,13 +1148,13 @@
     });
     updateNote();
     serviceWorker();
-    // pages kept until saved: ask the browser not to clear them under pressure
-    if (navigator.storage && navigator.storage.persist && Doc.pages.length) navigator.storage.persist().catch(() => {});
+    if (Doc.pages.length || Shot.left) App.keepStorage();
+    App.badge();
   }
   boot();
 
   Object.assign(App, {
-    reloadIfIdle, download, pickInput, camInput, addPage, paintHome, size, settings,
+    reloadIfIdle, makePdf, outsReady, buildPdf, counted, showPdf, shareText, copy, openPdf, printPdf, printDoc, uploadFile, pdfReady, pdfGuess, pdfSoon, pdfDrop, canShare, shareFile, download, pickInput, camInput, addPage, paintHome, size, settings,
     sharePdf, uploadPdf, savePdf, discardDoc, previewPdf, dropTarget,
   });
 })();

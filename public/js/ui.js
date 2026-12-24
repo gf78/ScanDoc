@@ -10,9 +10,9 @@
 
   // ------------------------------------------------------------ trusted types
   // Only our own SVG icons may become markup. The default policy only lets
-  // tesseract.js start its worker from vendor/tesseract on this origin.
+  // tesseract.js and pdf.js start their workers from this origin.
   const vendorURL = (u) => {
-    const url = new URL(u, document.baseURI), ok = ["vendor/tesseract/", "vendor/pdfjs/"].some((d) => url.pathname.startsWith(new URL(d, document.baseURI).pathname));
+    const url = new URL(u, document.baseURI), ok = ["vendor/tesseract/", "vendor/pdfjs/", "js/pdf-worker.js"].some((d) => url.pathname.startsWith(new URL(d, document.baseURI).pathname));
     if (url.origin !== location.origin || !ok) throw new TypeError("script URL not allowed: " + u);
     return url.href;
   };
@@ -30,7 +30,7 @@
   // ------------------------------------------------------------ app feel
   // no browser context menu (text fields keep theirs, for paste); no pinch
   // or double-tap zoom of the whole app (iOS ignores user-scalable=no)
-  document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input, textarea, .legaldoc")) ev.preventDefault(); });
+  document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest("input, textarea, .legaldoc, .pagetext")) ev.preventDefault(); });
   for (const g of ["gesturestart", "gesturechange"]) document.addEventListener(g, (ev) => ev.preventDefault(), { passive: false });
   document.addEventListener("touchmove", (ev) => { if (ev.touches.length > 1 && !ev.target.closest(".edstage")) ev.preventDefault(); }, { passive: false });
   document.addEventListener("dblclick", (ev) => { if (!ev.target.closest("input, .edstage, .pgbig")) ev.preventDefault(); });
@@ -96,7 +96,7 @@
     for (const c of kids.flat()) if (c != null && c !== false) el.append(c);
     return el;
   }
-  const icon = (n) => h("span", { class: "ico", html: ICONS[n] });
+  const icon = (n) => h("span", { class: "ico", "aria-hidden": "true", html: ICONS[n] });
   const ibtn = (ic, label, fn, cls) => h("button", { class: "ibtn" + (cls ? " " + cls : ""), type: "button", title: label, "aria-label": label, html: ICONS[ic], onclick: fn });
   const nextFrame = () => new Promise((r) => setTimeout(r, 30));
   const app = document.getElementById("app");
@@ -130,8 +130,18 @@
   function flush() {
     flushT = 0;
     if (moving) return;
-    if (backN) { moving = true; const n = backN; backN = 0; history.go(-n); return; }
+    if (backN) { moving = true; const n = backN; backN = 0; clearTimeout(lostT); lostT = setTimeout(lost, 1500); history.go(-n); return; }
     for (; pushN; pushN--) entry();
+  }
+  // a step back can get lost in the browser (a PDF in its own viewer closed
+  // at that moment): then the entries are made to match what is open again
+  let lostT = 0;
+  function lost() {
+    if (!moving) return;
+    moving = false;
+    const d = depth() - layers.length;
+    backN = Math.max(0, d); pushN = Math.max(0, -d);
+    flush();
   }
   const later = () => { if (!flushT) flushT = setTimeout(flush, 0); };
   // the system bar (status bar of the installed app): black over the camera
@@ -139,7 +149,7 @@
   let barT = 0;
   function syncBar() {
     barT = 0;
-    const dark = document.querySelector(".screen.dark");
+    const dark = document.querySelector(".screen.dark:not(.gone)");
     // the page itself black too: an installed app draws edge to edge, and
     // under the navigation bar the page's own background shows
     document.documentElement.classList.toggle("black", !!dark);
@@ -147,6 +157,49 @@
     for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.setAttribute("content", c);
   }
   const bar = () => { if (!barT) barT = requestAnimationFrame(syncBar); };
+  // Screens change with one short, calm fade. The next screen is there at once,
+  // ready for use; the last one fades out above it, so nothing below shines
+  // through. Without a last one the new screen fades in itself.
+  const FADE = 200;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  // Only the screen on top can be reached (Tab, screen readers); the focus
+  // goes into it, and back to where it came from when it closes
+  function reach() {
+    const all = [...document.querySelectorAll(".screen:not(.gone)")];
+    all.forEach((s, i) => { s.inert = i < all.length - 1; });
+    return all[all.length - 1];
+  }
+  const focusOn = (el) => { if (!el) return; if (el.classList.contains("screen")) el.tabIndex = -1; try { el.focus({ preventScroll: true }); } catch { /* */ } };
+  // a screen that stays while the next one is still in the making (or the
+  // start screen would show in between); the next one, or screenLet, ends it
+  let kept = null;
+  function screenKeep(view) { screenLet(); kept = view; view.inert = true; }
+  function screenLet() { const v = kept; kept = null; if (v) screenOut(v); }
+  function screenIn(view) {
+    screenLet();
+    view.from = document.activeElement;
+    if (!calm.matches && !document.querySelector(".screen.gone")) {
+      view.classList.add("enter");
+      setTimeout(() => view.classList.remove("enter"), FADE + 50);
+    }
+    document.body.append(view);
+    reach();
+    focusOn(view);
+  }
+  function screenLeft(view) {
+    const top = reach(), from = view.from;
+    if (document.querySelector(".veil:not(.out)")) return; // a dialog is open: it has the focus
+    if (from && from !== document.body && from.isConnected && !from.closest("[inert]")) focusOn(from);
+    if (!top || !top.contains(document.activeElement)) focusOn(top); // gone or hidden meanwhile
+  }
+  function screenOut(view) {
+    if (calm.matches || document.hidden || !view.isConnected) { view.remove(); screenLeft(view); return; }
+    view.classList.remove("enter");
+    view.classList.add("gone");
+    view.inert = true;
+    screenLeft(view);
+    setTimeout(() => view.remove(), FADE);
+  }
   function layerOpen(onBack) {
     bar();
     layers.push(onBack);
@@ -167,6 +220,7 @@
     if (moving) { moving = false; flush(); return; } // our own steps back
     // forward, to a layer closed long ago: there is nothing there any more
     if (depth() > layers.length) { moving = true; history.go(layers.length - depth()); return; }
+    if (!pushN && !backN && depth() === layers.length) return; // a late one of our own: all is as it should be
     const f = layers.pop();
     if (f) f();
     setTimeout(App.reloadIfIdle, 300);
@@ -182,16 +236,150 @@
     if (top.keys) top.keys(ev);
   });
 
+  // a row that scrolls sideways fades at the edge where it goes on
+  function edgesX(row) {
+    const look = () => {
+      const left = row.scrollLeft, rest = row.scrollWidth - row.clientWidth - left;
+      row.classList.toggle("morel", left > 4);
+      row.classList.toggle("morer", rest > 4);
+    };
+    row.addEventListener("scroll", look, { passive: true });
+    new ResizeObserver(look).observe(row);
+    new MutationObserver(look).observe(row, { childList: true });
+  }
+  // a row that scrolls sideways, with a mouse: the wheel goes along it
+  function wheelX(row) {
+    row.addEventListener("wheel", (ev) => {
+      if (ev.ctrlKey || Math.abs(ev.deltaY) <= Math.abs(ev.deltaX) || row.scrollWidth <= row.clientWidth + 1) return;
+      ev.preventDefault();
+      row.scrollLeft += ev.deltaY * (ev.deltaMode === 1 ? 24 : 1);
+    }, { passive: false });
+  }
+  // and it can be pulled (a finger does that by itself); the click that ends a pull is none
+  function pullX(row) {
+    wheelX(row);
+    let at = null, pulled = 0;
+    row.addEventListener("pointerdown", (ev) => { if (ev.pointerType === "mouse" && ev.button === 0) at = { x: ev.clientX, left: row.scrollLeft, on: false }; });
+    row.addEventListener("pointermove", (ev) => {
+      if (!at) return;
+      if (!at.on && Math.abs(ev.clientX - at.x) > 5) { at.on = true; row.classList.add("panning"); try { row.setPointerCapture(ev.pointerId); } catch { /* */ } }
+      if (at.on) row.scrollLeft = at.left - (ev.clientX - at.x);
+    });
+    for (const k of ["pointerup", "pointercancel"]) row.addEventListener(k, () => { if (at && at.on) { pulled = performance.now(); row.classList.remove("panning"); } at = null; });
+    row.addEventListener("click", (ev) => { if (performance.now() - pulled < 60) { ev.preventDefault(); ev.stopPropagation(); } }, true);
+    row.addEventListener("dragstart", (ev) => ev.preventDefault());
+    row.addEventListener("touchstart", (ev) => ev.stopPropagation(), { passive: true }); // not the sheet's drag
+  }
+  // A strip of pages (.thumb) to sort by hand, for scans and PDFs;
+  // onDrop(from, to). Returns { moved }
+  function sortStrip(strip, onDrop) {
+  // Hold a page in the strip, then drag it to its new place. While a page
+  // is lifted the strip must not scroll (the browser would cancel the
+  // pointer): touchmove is stopped. The others move aside with transforms.
+  let hold = null;
+  const state = { moved: false }; // just dropped: the click after it is no tap
+  const thumbsOf = () => [...strip.querySelectorAll(".thumb")];
+  strip.addEventListener("pointerdown", (ev) => {
+    const th = ev.target.closest(".thumb");
+    if (!th || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+    const thumbs = thumbsOf(), from = thumbs.indexOf(th);
+    hold = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, cx: ev.clientX, from, to: from, th, on: false, mouse: ev.pointerType === "mouse" };
+    hold.lift = () => {
+      if (!hold || hold.on) return;
+      clearTimeout(hold.t);
+      hold.on = true;
+      const sl = strip.scrollLeft;
+      hold.slots = thumbs.map((x) => { const r = x.getBoundingClientRect(); return r.left + sl + r.width / 2; });
+      hold.step = thumbs.length > 1 ? Math.abs(hold.slots[1] - hold.slots[0]) : 54;
+      hold.x0 = hold.x + sl;
+      th.classList.add("lift");
+      strip.classList.add("sorting");
+      try { strip.setPointerCapture(hold.id); } catch { /* */ }
+      if (navigator.vibrate) try { navigator.vibrate(15); } catch { /* */ }
+    };
+    // hold first: a swipe, or a pull with the mouse, scrolls the strip (when
+    // all pages are in sight there is nothing to scroll: a mouse drags at once).
+    // A mouse also takes a page out at once when pulled up or down
+    hold.t = setTimeout(hold.lift, hold.mouse ? 200 : 350);
+  });
+  strip.addEventListener("dragstart", (ev) => ev.preventDefault()); // not the browser's own image drag
+  strip.addEventListener("touchmove", (ev) => { if (hold && hold.on) ev.preventDefault(); }, { passive: false });
+  const place = () => {
+    const dx = hold.cx + strip.scrollLeft - hold.x0;
+    hold.th.style.transform = "translateX(" + dx + "px) scale(1.08)";
+    const centre = hold.slots[hold.from] + dx;
+    let to = 0;
+    for (let i = 0; i < hold.slots.length; i++) if (centre > hold.slots[i] - hold.step / 2) to = i;
+    hold.to = to;
+    thumbsOf().forEach((x, i) => {
+      if (i === hold.from) return;
+      const w = hold.th.offsetWidth + 10; // the lifted page's room (pages may be upright or wide)
+      const d = hold.from < to && i > hold.from && i <= to ? -w : to < hold.from && i >= to && i < hold.from ? w : 0;
+      x.style.transform = d ? "translateX(" + d + "px)" : "";
+    });
+  };
+  const edgeScroll = () => {
+    if (!hold || !hold.on) return;
+    const r = strip.getBoundingClientRect(), zone = 44;
+    const v = hold.cx < r.left + zone ? -1 : hold.cx > r.right - zone ? 1 : 0;
+    if (v) { strip.scrollLeft += v * 6; place(); }
+    hold.raf = requestAnimationFrame(edgeScroll);
+  };
+  strip.addEventListener("pointermove", (ev) => {
+    if (!hold || ev.pointerId !== hold.id) return;
+    if (!hold.on) {
+      const moved = Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y);
+      if (hold.mouse && hold.pan == null && moved > 5) {
+        if (strip.scrollWidth <= strip.clientWidth + 1 || Math.abs(ev.clientY - hold.y) > Math.abs(ev.clientX - hold.x)) hold.lift();
+        else { clearTimeout(hold.t); hold.pan = strip.scrollLeft; strip.classList.add("panning"); try { strip.setPointerCapture(hold.id); } catch { /* */ } }
+      }
+      if (hold.pan != null) { strip.scrollLeft = hold.pan - (ev.clientX - hold.x); return; }
+      if (!hold.on) { if (moved > 10) { clearTimeout(hold.t); hold = null; } return; }
+    }
+    ev.preventDefault();
+    hold.cx = ev.clientX;
+    place();
+    if (!hold.raf) hold.raf = requestAnimationFrame(edgeScroll);
+  });
+  const drop = (ev) => {
+    if (!hold || ev.pointerId !== hold.id) return;
+    clearTimeout(hold.t);
+    if (hold.raf) cancelAnimationFrame(hold.raf);
+    const hd = hold;
+    hold = null;
+    strip.classList.remove("sorting", "panning");
+    if (!hd.on && hd.pan == null) return;
+    ev.preventDefault();
+    state.moved = true;
+    setTimeout(() => { state.moved = false; }, hd.on ? 400 : 60);
+    if (!hd.on) return;
+    onDrop(hd.from, hd.to);
+  };
+  wheelX(strip);
+  strip.addEventListener("pointerup", drop);
+  strip.addEventListener("pointercancel", drop);
+  strip.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    return state;
+  }
+
   // toast: a short note at the top; act: a function behind an "Undo" button
   // (or { label, run })
+  const toasts = () => { const el = h("div", { class: "toasts", role: "status", "aria-live": "polite" }); document.body.append(el); return el; };
+  toasts(); // there before the first note: else screen readers may miss it
   function toast(text, kind, ms = 3500, act = null) {
     const undo = act && (act.run || act), label = act && act.label;
-    let box = document.querySelector(".toasts");
-    if (!box) { box = h("div", { class: "toasts", role: "status", "aria-live": "polite" }); document.body.append(box); }
+    const box = document.querySelector(".toasts") || toasts();
     let gone = false;
     const end = () => { if (gone) return; gone = true; el.classList.add("out"); setTimeout(() => el.remove(), 250); };
     const el = h("div", { class: "toast" + (kind ? " " + kind : "") }, h("span", { text }),
-      undo ? h("button", { class: "toastbtn", type: "button", text: label || t("undo"), onclick: () => { end(); undo(); } }) : null);
+      undo ? h("button", { class: "toastbtn", type: "button", text: label || t("undo"), onclick: () => { end(); undo(); } }) : null,
+      undo || ms >= 5000 ? h("button", { class: "toastx", type: "button", title: t("close"), "aria-label": t("close"), onclick: () => end() }, icon("close")) : null);
+    // gone at once: a tap on it, or a push up or to the side
+    let sx = null;
+    el.addEventListener("pointerdown", (ev) => { if (!ev.target.closest("button")) { sx = [ev.clientX, ev.clientY]; try { el.setPointerCapture(ev.pointerId); } catch { /* */ } } });
+    el.addEventListener("pointermove", (ev) => { if (sx) el.style.translate = (ev.clientX - sx[0]) + "px " + Math.min(0, ev.clientY - sx[1]) + "px"; });
+    el.addEventListener("pointerup", (ev) => { if (!sx) return; const dx = Math.abs(ev.clientX - sx[0]), dy = ev.clientY - sx[1]; sx = null; if (dx > 40 || dy < -20 || Math.hypot(dx, dy) < 8) end(); else el.style.translate = ""; });
+    el.addEventListener("pointercancel", () => { sx = null; el.style.translate = ""; });
     // one note at a time: a new one takes the place of the last
     for (const o of box.querySelectorAll(".toast:not(.out)")) if (o.end) o.end();
     el.end = end;
@@ -200,8 +388,15 @@
     // keeps it)
     let left = undo ? Math.max(ms, 10000) : ms, at = Date.now(), timer = setTimeout(end, left);
     if (undo) {
-      el.addEventListener("pointerenter", () => { clearTimeout(timer); left -= Date.now() - at; });
-      el.addEventListener("pointerleave", () => { at = Date.now(); timer = setTimeout(end, Math.max(left, 3000)); });
+      // a thin line shows how long there still is to take it back
+      const line = label || matchMedia("(prefers-reduced-motion: reduce)").matches ? null : h("span", { class: "toastline", "aria-hidden": "true" });
+      let run = null;
+      if (line) { el.append(line); run = line.animate([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: left, fill: "forwards" }); }
+      el.addEventListener("pointerenter", () => { clearTimeout(timer); left -= Date.now() - at; if (run) run.pause(); });
+      el.addEventListener("pointerleave", () => {
+        at = Date.now(); left = Math.max(left, 3000); timer = setTimeout(end, left);
+        if (run) { run.currentTime = Math.max(0, run.effect.getTiming().duration - left); run.play(); }
+      });
     }
     return end;
   }
@@ -213,9 +408,9 @@
   // two or more plain ways out side by side, in one quiet row
   const linkRow = (bs) => {
     const links = bs.filter((b) => b.classList.contains("link"));
-    return links.length < 2 ? bs : [...bs.filter((b) => !links.includes(b)), h("div", { class: "linkrow" }, links)];
+    return links.length ? [h("div", { class: "linkrow" }, links), ...bs.filter((b) => !links.includes(b))] : bs;
   };
-  function modal({ title, body, buttons, wide, size, onOpen, stack }) {
+  function modal({ title, body, buttons, wide, size, onOpen }) {
     return new Promise((resolve) => {
       const prev = document.activeElement;
       const done = (v) => {
@@ -227,17 +422,22 @@
         resolve(v);
       };
       const onBack = () => done(null);
-      // the main action full width on top; a plain way out (no kind) as a text link below
+      // Every sheet is built alike: the title and a cross in the corner (the
+      // way out: nothing is done), then the content, then only what can be
+      // done here: the quiet ones (no kind) as text links, under them,
+      // near the thumb, the large buttons, the main one first. b.run: done with the sheet staying open
       const bs = (buttons || []).filter(Boolean).map((b) => h("button", { class: "btn " + (b.kind || "link"), type: "button",
-        onclick: () => { if (b.validate && !b.validate()) return; done(b.value); } }, b.icon ? icon(b.icon) : null, h("span", { text: b.label })));
+        onclick: () => { if (b.run) { b.run(); return; } if (b.validate && !b.validate()) return; done(b.value); } }, b.icon ? icon(b.icon) : null, h("span", { text: b.label })));
       const grip = h("button", { class: "grip", type: "button", "aria-label": t("resize") });
-      const head = title ? h("h2", { text: title }) : null;
+      const h2 = h("h2", { text: title }), cross = h("button", { class: "ibtn sheetx", type: "button", title: t("close"), "aria-label": t("close"), onclick: () => done(null) }, icon("close"));
+      const head = h("div", { class: "sheethead" }, h2, cross);
       const box = h("div", { class: "sheet" + (wide ? " wide" : ""), role: "dialog", "aria-modal": "true", "aria-label": title },
         grip, head,
         body ? h("div", { class: "sheetbody" }, body) : null,
-        bs.length ? h("div", { class: "sheetbtns" + (stack ? " stack" : "") }, linkRow(bs)) : null);
+        bs.length ? h("div", { class: "sheetbtns" }, linkRow(bs)) : null);
       const bg = h("div", { class: "veil", onclick: (ev) => { if (ev.target === bg) done(null); } }, box);
       const key = (ev) => {
+        if ([...document.querySelectorAll(".veil:not(.out)")].pop() !== bg) return; // another sheet lies on this one
         if (ev.key === "Escape") { ev.stopPropagation(); done(null); }
         if (ev.key === "Tab") { // focus stays in the dialog
           const f = [...box.querySelectorAll("button, input, select, a[href], [tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled && x.offsetParent);
@@ -315,8 +515,8 @@
         snap(k);
       };
       const canDrag = () => phone() && stops.length > 1;
-      for (const el of [grip, head].filter(Boolean)) {
-        el.addEventListener("pointerdown", (ev) => { if (ev.button > 0 || !canDrag()) return; start(ev.clientY); drag.id = ev.pointerId; el.setPointerCapture(ev.pointerId); });
+      for (const el of [grip, head]) {
+        el.addEventListener("pointerdown", (ev) => { if (ev.button > 0 || !canDrag() || (el === head && ev.target.closest("button"))) return; start(ev.clientY); drag.id = ev.pointerId; el.setPointerCapture(ev.pointerId); });
         el.addEventListener("pointermove", (ev) => { if (drag && ev.pointerId === drag.id) to(ev.clientY); });
         el.addEventListener("pointerup", (ev) => { if (drag && ev.pointerId === drag.id) end(); });
         el.addEventListener("pointercancel", (ev) => { if (drag && ev.pointerId === drag.id) end(); });
@@ -351,20 +551,34 @@
       if (phone()) { measure(); if (size) setSize(size); else if (stops.length > 1) snap(stops.find((s) => s >= 0.72 * bg.clientHeight - 1 || s === fit) || stops[stops.length - 1]); }
       const sb = box.querySelector(".sheetbody");
       if (sb) {
-        // more below: a fade and a small button that scrolls on
-        const pill = h("button", { class: "morepill", type: "button", tabindex: "-1", "aria-hidden": "true", onclick: () => sb.scrollBy({ top: sb.clientHeight * 0.7, behavior: "smooth" }) }, icon("chevronDown"), h("span", { text: t("moreBelow") }));
-        sb.append(pill);
-        const more = () => sb.classList.toggle("more", sb.scrollTop + sb.clientHeight < sb.scrollHeight - 4);
+        // more below: it fades out at the edge, and a slim bar at the side
+        // shows where one is (phones hide theirs); a mouse can pull it
+        const slide = h("div", { class: "slide", "aria-hidden": "true", hidden: true });
+        box.append(slide);
+        let gives = 0, room = 0;
+        const more = () => {
+          const ch = sb.clientHeight, len = Math.max(32, ch * ch / sb.scrollHeight);
+          gives = sb.scrollHeight - ch; room = ch - len;
+          slide.hidden = gives < 5;
+          sb.classList.toggle("more", sb.scrollTop < gives - 4);
+          if (gives < 5) return;
+          slide.style.height = len + "px";
+          slide.style.top = sb.offsetTop + room * Math.min(1, sb.scrollTop / gives) + "px";
+        };
+        let pull = null;
+        slide.addEventListener("pointerdown", (ev) => { pull = { y: ev.clientY, at: sb.scrollTop }; slide.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+        slide.addEventListener("pointermove", (ev) => { if (pull && room > 0) sb.scrollTop = pull.at + (ev.clientY - pull.y) * gives / room; });
+        for (const k of ["pointerup", "pointercancel"]) slide.addEventListener(k, () => { pull = null; });
         sb.addEventListener("scroll", more, { passive: true });
         // the box and what is in it: content that shrinks (a part hidden) counts too
         const ro = new ResizeObserver(more);
-        ro.observe(sb);
-        if (sb.firstElementChild !== pill) ro.observe(sb.firstElementChild);
+        ro.observe(sb); ro.observe(box);
+        if (sb.firstElementChild) ro.observe(sb.firstElementChild);
       }
-      if (onOpen) onOpen({ box, setTitle: (x) => { if (head) head.textContent = x; box.setAttribute("aria-label", x); }, close: done });
+      if (onOpen) onOpen({ box, setTitle: (x) => { h2.textContent = x; box.setAttribute("aria-label", x); }, close: done });
       requestAnimationFrame(() => {
         bg.classList.add("in");
-        const first = box.querySelector(".btn.primary") || box.querySelector("button");
+        const first = box.querySelector(".btn.primary") || cross;
         if (first) first.focus({ preventScroll: true });
       });
     });
@@ -372,6 +586,7 @@
   // busy: a veil with a spinner (and the progress, a cancel button)
   const Busy = { el: null, cancel: null };
   function busy(on, text, opt = {}) {
+    App.awake("busy", !!on);
     if (!on) { if (Busy.el) Busy.el.remove(); Busy.el = null; Busy.cancel = null; return; }
     if (!Busy.el) {
       Busy.el = h("div", { class: "busy", role: "status", "aria-live": "polite" },
@@ -389,7 +604,7 @@
 
   Object.assign(App, {
     S, toast, t, Scan, TT, nextFrame, h, PHONE, modal, busy, icon, layerClose, ibtn,
-    layerOpen, navIdle, toFirstEntry, setHTML, LANG, newLook, applyPaper, applyTheme, app, layers, Busy,
+    sortStrip, pullX, edgesX, screenIn, screenOut, screenKeep, screenLet, layerOpen, navIdle, toFirstEntry, setHTML, LANG, newLook, applyPaper, applyTheme, app, layers, Busy,
     PROFILE, SHARED,
   });
 })();

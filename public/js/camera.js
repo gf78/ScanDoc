@@ -22,7 +22,7 @@
     try { granted = (await navigator.permissions.query({ name: "camera" })).state === "granted"; } catch { /* not offered */ }
     if (!granted && !Store.get("camExplained", false)) {
       const ok = await modal({ title: t("camAskTitle"), body: h("div", { class: "explain" }, h("div", { class: "explainic", html: ICONS.shieldCheck }), h("p", { text: t("camAskText") })),
-        buttons: [{ label: t("camAskGo"), kind: "primary", value: true, icon: "camera" }, { label: t("cancel"), value: false }] });
+        buttons: [{ label: t("camAskGo"), kind: "primary", value: true, icon: "camera" }] });
       if (!ok) return;
       Store.set("camExplained", true);
     }
@@ -63,7 +63,9 @@
       h("div", { class: "cambar" }, h("div", { class: "camleft" }, galBtn), shutter, h("div", { class: "camright" }, autoBtn, doneBtn)));
     finder.insertBefore(quad, ring);
     finder.append(tip);
+    const stayOn = () => App.awake("camera", true, 180000); // three minutes after the last page or touch
     function paint() {
+      stayOn();
       const n = Doc.pages.length, last = Doc.pages[n - 1];
       doneBtn.replaceChildren(...(n ? [h("span", { class: "camthumb" }, h("img", { src: last.thumb, alt: "" }), h("b", { text: String(n) })), h("small", { text: t("done") })] : []));
       doneBtn.classList.toggle("none", !n);
@@ -376,11 +378,13 @@
     };
     view.dataset.rot = "0";
     view.addEventListener("pointerdown", fsTap);
+    view.addEventListener("pointerdown", stayOn);
     document.addEventListener("fullscreenchange", onFs);
     addEventListener("devicemotion", onMotion);
     function close() {
       if (!Cam.view) return;
       Cam.view = null;
+      App.awake("camera", false);
       removeEventListener("devicemotion", onMotion);
       document.removeEventListener("fullscreenchange", onFs);
       if (fs.locked) try { screen.orientation.unlock(); } catch { /* */ }
@@ -389,7 +393,7 @@
       C.seq++;
       stop();
       layerClose(close);
-      view.remove();
+      App.screenOut(view);
       App.paintHome();
     }
     Cam.view = view;
@@ -398,7 +402,7 @@
     autoLook();
     // the keyboard: Space or Enter takes the photo
     close.keys = (ev) => { if ((ev.key === " " || ev.key === "Enter") && !ev.target.closest("button:not(.shutter)")) { ev.preventDefault(); shutter.click(); } };
-    document.body.append(view);
+    App.screenIn(view);
     layerOpen(close);
     document.addEventListener("visibilitychange", onVis);
     paint();

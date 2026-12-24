@@ -41,7 +41,10 @@
   // (key "doc"; its pages have no slot)
   let slot = null;
   const known = new Set(); // the pages this tab loaded or stored: only these are deleted by it
+  const kept = new Set(); // PDFs that pages come from, stored as records of their own beside the pages
   const metaKey = (s) => (s ? "doc:" + s : "doc");
+  // a photo taken but not yet a page (its corners are being checked), per slot
+  const shotKey = (s) => "shot:" + s;
   const slotOf = (k) => (k === "doc" ? "" : String(k).startsWith("doc:") ? String(k).slice(4) : null);
   // take a slot; false when another tab has it. wait: ms to wait for it (the
   // page before a reload may still be letting go)
@@ -73,49 +76,58 @@
     id: p.id, slot, src: p.src, q: p.q, rot: p.rot, mode: p.mode, dpi: p.dpi, autoRot: !!p.autoRot, inv: !!p.inv, wide: !!p.wide, dark: p.dark == null ? null : !!p.dark, paper: p.paper || "a4",
     text: p.text || null, textKey: p.textKey || "",
     out: p.out ? { kind: p.out.kind, w: p.out.w, h: p.out.h, comps: p.out.comps, bytes: p.out.bytes, g4: p.out.g4 || null, dpi: p.out.dpi, rot: p.out.rot || 0, ocr: p.out.ocr || null } : null,
-    viewBlob: p.viewBlob || null, thumbBlob: p.thumbBlob || null,
+    card: p.card || null, ar: p.ar || 0,
+    ...(p.pdf ? { pdf: { id: p.pdf.src.id, i: p.pdf.i }, out: null } : null), // its page is drawn anew when looked at
+    viewBlob: (!p.pdf && p.viewBlob) || null, thumbBlob: p.thumbBlob || null,
   });
 
   const Store = {
-    // the document of this tab, { name, pages: [...] } (pages in their
-    // order) or null: the one it had before a reload, else the latest that no
+    // the document of this tab, { name, pages: [...], shot } (pages in their
+    // order; shot: a photo that was not yet a page) or null: the one it had before a reload, else the latest that no
     // other tab has open
     async load() {
       try {
         const all = await tx(["pages", "meta"], "readonly", (t) => {
-          const out = { metas: new Map(), pages: [] };
+          const out = { metas: new Map(), pages: [], shots: new Map() };
           const meta = t.objectStore("meta");
-          meta.openCursor().onsuccess = (ev) => { const c = ev.target.result; if (!c) return; if (slotOf(c.key) != null) out.metas.set(slotOf(c.key), c.value); c.continue(); };
+          meta.openCursor().onsuccess = (ev) => { const c = ev.target.result; if (!c) return; if (slotOf(c.key) != null) out.metas.set(slotOf(c.key), c.value); else if (String(c.key).startsWith("shot:")) out.shots.set(String(c.key).slice(5), c.value.at); c.continue(); };
           // only which page belongs where: the pictures are read below
           t.objectStore("pages").openCursor().onsuccess = (ev) => { const c = ev.target.result; if (!c) return; out.pages.push({ id: c.value.id, slot: c.value.slot || "" }); c.continue(); };
           return out;
         });
         let last = null;
         try { last = sessionStorage.getItem("scandoc.slot"); } catch { /* private mode */ }
-        const slots = [...new Set([...all.metas.keys(), ...all.pages.map((p) => p.slot)])]
-          .sort((x, y) => (y === last) - (x === last) || ((all.metas.get(y) || {}).at || 0) - ((all.metas.get(x) || {}).at || 0));
+        const at = (s) => Math.max((all.metas.get(s) || {}).at || 0, all.shots.get(s) || 0);
+        const slots = [...new Set([...all.metas.keys(), ...all.pages.map((p) => p.slot), ...all.shots.keys()])]
+          .sort((x, y) => (y === last) - (x === last) || at(y) - at(x));
         let res = null;
         for (const s of slots) {
           const free = await claim(s, s === last ? 1500 : 0);
           if (!free) continue; // open in another tab
           // read again: the tab that had it may have changed it meanwhile
           const got = await tx(["pages", "meta"], "readwrite", (t) => {
-            const out = { doc: null, pages: [] }, ps = t.objectStore("pages");
+            const out = { doc: null, pages: [], srcs: [], shot: null }, ps = t.objectStore("pages");
+            if (!res) req(t.objectStore("meta").get(shotKey(s))).then((x) => { out.shot = x || null; });
             req(t.objectStore("meta").get(metaKey(s))).then((doc) => {
               const done = !doc || doc.exported || !(doc.order || []).length; // finished last time (saved or shared)
               if (!done && res) return; // one document is open already: this one waits
               out.doc = done ? null : doc;
-              const order = new Set(done ? [] : doc.order || []);
+              const order = new Set(done ? [] : doc.order || []), srcs = new Set(done ? [] : doc.srcs || []);
               if (done) t.objectStore("meta").delete(metaKey(s));
-              for (const p of all.pages) if (p.slot === s && !order.has(p.id)) ps.delete(p.id); // left over
+              for (const p of all.pages) if (p.slot === s && !order.has(p.id) && !srcs.has(p.id)) ps.delete(p.id); // left over
               for (const id of order) req(ps.get(id)).then((p) => { if (p) out.pages.push(p); });
+              for (const id of srcs) req(ps.get(id)).then((x) => { if (x) out.srcs.push(x); });
             });
             return out;
           });
-          if (!got.doc || !got.pages.length || res) { free(); continue; }
+          if (res || !(got.shot || (got.doc && got.pages.length))) { free(); continue; }
           use(s);
           for (const p of got.pages) known.add(p.id);
-          res = { name: got.doc.name || null, auto: got.doc.auto || null, pages: got.pages };
+          for (const x of got.srcs) { known.add(x.id); kept.add(x.id); }
+          // a page and its PDF belong together
+          got.pages = got.pages.filter((p) => { if (!p.pdf) return true; const x = got.srcs.find((v) => v.id === p.pdf.id); if (x) p.pdf = { src: (x.src = x.src || { id: x.id, blob: x.blob, name: x.name, n: x.n, signed: x.signed, open: null }), i: p.pdf.i }; return !!x; });
+          const doc = got.doc || {};
+          res = { name: doc.name || null, auto: doc.auto || null, pdfName: doc.pdfName || null, pages: got.pages, shot: got.shot ? got.shot.src : null };
         }
         return res;
       } catch { return null; }
@@ -126,16 +138,21 @@
       try {
         await ensure();
         known.add(p.id);
-        await tx(["pages"], "readwrite", (t) => { t.objectStore("pages").put(plain(p)); });
+        const s = p.pdf && !kept.has(p.pdf.src.id) ? p.pdf.src : null;
+        if (s) { known.add(s.id); kept.add(s.id); }
+        try {
+          await tx(["pages"], "readwrite", (t) => { t.objectStore("pages").put(plain(p)); if (s) t.objectStore("pages").put({ id: s.id, slot, blob: s.blob, name: s.name, n: s.n, signed: s.signed }); });
+        } catch (e) { if (s) kept.delete(s.id); throw e; }
         return true;
       } catch { return false; }
     },
     async saveDoc(doc) {
       try {
         await ensure();
-        const order = doc.pages.map((p) => p.id), keep = new Set(order), gone = [...known].filter((id) => !keep.has(id));
+        const order = doc.pages.map((p) => p.id), srcs = [...new Set(doc.pages.filter((p) => p.pdf).map((p) => p.pdf.src.id))], keep = new Set([...order, ...srcs]), gone = [...known].filter((id) => !keep.has(id));
+        for (const id of gone) kept.delete(id);
         await tx(["pages", "meta"], "readwrite", (t) => {
-          t.objectStore("meta").put({ name: doc.name, auto: doc.auto || null, order, exported: !!doc.exported, at: Date.now() }, metaKey(slot));
+          t.objectStore("meta").put({ name: doc.name, auto: doc.auto || null, pdfName: doc.pdfName || null, srcs, order, exported: !!doc.exported, at: Date.now() }, metaKey(slot));
           // pages of this tab that are no longer in the document
           for (const id of gone) t.objectStore("pages").delete(id);
         });
@@ -145,7 +162,31 @@
     async clear() {
       if (slot == null) return;
       const gone = [...known];
+      kept.clear();
       try { await tx(["pages", "meta"], "readwrite", (t) => { for (const id of gone) t.objectStore("pages").delete(id); t.objectStore("meta").delete(metaKey(slot)); }); } catch { /* */ }
+    },
+    // the photo being worked on; null: it is a page now, or thrown away
+    async saveShot(src) {
+      try {
+        if (!src && slot == null) return;
+        await ensure();
+        await tx(["meta"], "readwrite", (t) => { const m = t.objectStore("meta"); if (src) m.put({ src, at: Date.now() }, shotKey(slot)); else m.delete(shotKey(slot)); });
+      } catch { /* full or private mode: in memory only */ }
+    },
+    // how many pages (and photos) wait to be saved, in all windows
+    async unsaved() {
+      try {
+        return await tx(["meta"], "readonly", (t) => {
+          const out = { n: 0 };
+          t.objectStore("meta").openCursor().onsuccess = (ev) => {
+            const c = ev.target.result;
+            if (!c) return;
+            if (slotOf(c.key) != null) { if (!c.value.exported) out.n += (c.value.order || []).length; } else if (String(c.key).startsWith("shot:")) out.n++;
+            c.continue();
+          };
+          return out;
+        }).then((x) => x.n);
+      } catch { return 0; }
     },
     // settings (small values)
     get(k, d) { try { const v = localStorage.getItem("scandoc." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },

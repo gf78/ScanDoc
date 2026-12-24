@@ -63,6 +63,20 @@
       "type": "image/png"
     },
     {
+      "form_factor": "narrow",
+      "label": "Merge PDFs, reorder and turn their pages",
+      "sizes": "563x1218",
+      "src": "screenshots/pdf.png",
+      "type": "image/png"
+    },
+    {
+      "form_factor": "narrow",
+      "label": "Split a PDF in two or into single pages",
+      "sizes": "563x1218",
+      "src": "screenshots/split.png",
+      "type": "image/png"
+    },
+    {
       "form_factor": "wide",
       "label": "Sort pages and save or share them as PDF",
       "sizes": "1280x800",

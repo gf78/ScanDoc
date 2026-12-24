@@ -2,16 +2,22 @@
 
 [English](README.md) · **App: [scandoc.gf78.net](https://scandoc.gf78.net)**
 
-Papierdokumente mit dem Handy direkt im Browser zu sauberen PDFs scannen
-(mit der optionalen Texterkennung auch durchsuchbar). ScanDoc ist eine
-installierbare Web-App (PWA): kein Konto, keine Verarbeitung auf einem
-Server, kein Tracking, funktioniert offline.
+Papierdokumente mit dem Handy zu sauberen, durchsuchbaren PDFs scannen und
+fertige PDFs bearbeiten: zusammenfügen, trennen, umreihen, drehen, drucken.
+Alles direkt im Browser. ScanDoc ist eine installierbare Web-App (PWA): kein
+Konto, keine Verarbeitung auf einem Server, kein Tracking, funktioniert
+offline.
 
 <p align="center">
   <img src="public/screenshots/de/home.png" width="190" alt="Start">
   <img src="public/screenshots/de/editor.png" width="190" alt="Seitenränder prüfen">
   <img src="public/screenshots/de/pages.png" width="190" alt="Seiten mit Werkzeugen">
-  <img src="public/screenshots/de/pages-dark.png" width="190" alt="Seiten im dunklen Design">
+</p>
+<p align="center">
+  <img src="public/screenshots/de/pdf.png" width="190" alt="PDF bearbeiten">
+  <img src="public/screenshots/de/split.png" width="190" alt="PDF trennen">
+  <img src="public/screenshots/de/preview.png" width="190" alt="Vorschau">
+  <img src="public/screenshots/de/pages-dark.png" width="190" alt="Dunkles Design">
 </p>
 <p align="center">
   <img src="public/screenshots/de/wide-pages.png" width="780" alt="Seiten am Desktop">
@@ -74,21 +80,26 @@ benutzt, kann damit hochladen.
   sucht die Seite etwa siebenmal pro Sekunde und sagt, was fehlt (näher,
   weiter weg, flach über die Seite, gerade drehen, ruhig halten); liegt sie ruhig, stellt
   die Kamera auf die Seite scharf und löst im schärfsten Moment aus.
-- Ecken-Editor mit Lupe, Entzerren (Perspektivkorrektur), Drehen,
-  Reihenfolge per Ziehen (Touch und Maus), Löschen mit Rückgängig. Keine
-  Seite erkannt: Das ganze Foto wird übernommen.
+- Ecken-Editor mit Lupe, Entzerren (Perspektivkorrektur). Keine Seite
+  erkannt: Das ganze Foto wird übernommen.
 - Dunkle Seiten (eine Tafel) lassen sich invertieren.
-- Seitenansicht: Ein Tipp (oder die Lupe, F) öffnet eine Seite im
-  Vollbild; dort zwischen Seiten wischen, mit zwei Fingern oder Doppeltipp
-  (Doppelklick, Strg + Mausrad) zoomen und die Seite als Bild herunterladen,
-  in der echten Auflösung der Seite (wie im PDF). Mit zwei Fingern dreht sich
-  eine Seite schon in der Seitenansicht (rastet auf Vierteldrehungen ein);
-  Spreizen öffnet das Vollbild. Seiten drehen sich sofort, ohne neues Entzerren.
+- Ein Editor für Scans und für Seiten fertiger PDFs, auch gemischt in einem
+  Dokument: drehen (eine Seite oder alle), durch Ziehen umreihen (erst kurz
+  halten; mit der Maus nach oben oder unten ziehen), duplizieren, diese Seite
+  oder alle davor oder danach löschen, mit Rückgängig. Gescannte Seiten lassen
+  sich auch zuschneiden und bekommen ein anderes Aussehen.
+- Von Seite zu Seite wischen. Ein Tipp (oder die Lupe, F, oder Spreizen mit
+  zwei Fingern) öffnet eine Seite im Vollbild: mit zwei Fingern oder
+  Doppeltipp (Doppelklick, Strg + Mausrad) zoomen, zuschneiden, drehen,
+  löschen und die Seite als PDF oder als Bild in der echten Auflösung
+  speichern. Mit zwei Fingern dreht sich eine Seite (rastet auf
+  Vierteldrehungen ein).
 - Automatisches Drehen: Ein kurzer Textcheck stellt quer oder verkehrt
   fotografierte Seiten auf, auch bei ausgeschalteter Texterkennung.
 - Tastatur am Computer: ← → Seiten, Strg + ← → Seite verschieben,
-  R / Umschalt+R drehen, Entf löschen, + − 0 Zoom, Strg+S speichern,
-  Enter Seite übernehmen, Leertaste Foto aufnehmen, Esc zurück.
+  R / Umschalt+R drehen, Entf löschen, F Vollbild, + − 0 Zoom,
+  I Eigenschaften, Strg+S speichern, Strg+P drucken, Enter Seite
+  übernehmen, Leertaste Foto aufnehmen, Esc zurück.
 - Aussehen pro Seite: Farbe, Grau, Schwarz-Weiß (1 Bit, CCITT G4 wie Büroscanner: kleine Dateien),
   Foto.
 - A4 oder US Letter; standardmäßig 300 dpi (200 oder 150 dpi in den
@@ -108,8 +119,29 @@ benutzt, kann damit hochladen.
 - Dateinamen nach Muster (Einstellungen): `{YYYY} {MM} {DD} {hh} {mm}` und
   ein Zähler `{n}` (001, 002 …), der mit jedem PDF weiterzählt, das die App
   verlässt; Standard `ScanDoc_{YYYY}-{MM}-{DD}_{n}`.
-- PDFs ansehen: Vorschau des Scans und gespeicherte PDFs vom Gerät (im
-  Viewer des Browsers oder mit PDF.js, wo es keinen gibt, z. B. Android).
+- Ein unterbrochener Scan geht weiter: Fertige Seiten und das Foto, das
+  noch im Ecken-Editor ist, überstehen ein Neuladen oder das Beenden der App
+  durch das Handy. In der Kamera und während ScanDoc arbeitet, bleibt der
+  Bildschirm an (Wake Lock); die installierte App zeigt die Zahl der nicht
+  gespeicherten Seiten am Symbol (App Badging: Chrome und Edge unter Windows
+  und macOS).
+- Erkannten Text einer oder aller Seiten lesen, teilen oder kopieren
+  (das T neben „durchsuchbar“ oder im Vollbild), auch nur einen markierten
+  Teil; geblättert wird mit Wischen, Pfeilen oder ← →.
+- Ausweis oder Bankkarte: Zwei Seiten in dieser Form lassen sich in echter
+  Größe auf ein Blatt setzen, Vorder- über Rückseite, und wieder trennen.
+- PDFs öffnen: eines oder mehrere, allein oder hinter dem offenen Scan.
+  Zusammenfügen, in zwei Teile oder in einzelne Seiten trennen (als ein ZIP
+  oder als einzelne Dateien), drucken, unter anderem Namen speichern. Die
+  Seiten werden unverändert übernommen: Nichts wird zum Bild, Text bleibt
+  Text. Ein nicht geändertes PDF wird Byte für Byte weitergegeben. In einer
+  geänderten Kopie können Lesezeichen, Anhänge und die Gültigkeit von
+  Signaturen verloren gehen; geschützte PDFs lassen sich nur ansehen. Die
+  Originaldatei bleibt, wie sie ist.
+- Eigenschaften des Dokuments und jeder Seite (I): Größe, Papierformat,
+  Auflösung, Text, Titel, Daten.
+- Vorschau des fertigen PDFs mit PDF.js: Seitenzahl zum Ziehen an der
+  Bildlaufleiste und ein Lesemodus, in dem die Leisten verschwinden.
 - „Senden an ScanDoc“ (Share Target) für Fotos und PDFs am Handy, „Öffnen mit
   ScanDoc“ (File Handler) am Computer, jeweils in der installierten App.
 - Offline, installierbar, aktualisiert sich beim Öffnen oder Zurückholen
@@ -230,7 +262,9 @@ erhalten.
 | `public/js/ui.js` | was alle Screens nutzen: DOM-Helfer, Dialoge, Hinweise, Einstellungen |
 | `public/js/doc.js` | das offene Dokument: Seiten, Speichern, Erzeugen, Lesen |
 | `public/js/editor.js`, `camera.js`, `pages.js` | Ecken-Editor, Kamera, Seitenansicht |
-| `public/js/app.js` | Export, Einstellungen, Startbildschirm, Updates |
+| `public/js/pdfedit.js`, `pdf-worker.js` | Seiten fertiger PDFs: öffnen, zeichnen, in ein neues PDF übernehmen (PDF.js) |
+| `public/js/device.js` | Bildschirm bleibt an, dauerhafter Speicher, Zahl am App-Symbol |
+| `public/js/app.js` | Export, Vorschau, Einstellungen, Startbildschirm, Updates |
 | `public/js/scan.js`, `scan-worker.js` | Seitenerkennung, Entzerren, Filter, PDF-Erzeugung; der Worker, der die Seiten erzeugt |
 | `public/js/ocr.js` | Texterkennung und Drehprüfung (Tesseract-Worker) |
 | `public/js/store.js` | das offene Dokument in IndexedDB, Einstellungen |

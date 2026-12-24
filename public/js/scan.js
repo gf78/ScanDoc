@@ -808,9 +808,42 @@
     bm.close();
     return c;
   }
+  // Both sides of an identity or bank card on one upright sheet, in their
+  // real size (ISO/IEC 7810 ID-1), the front above the back. Then the sheet
+  // is turned (job.rot). job.card: [{ src, q, rot }, { src, q, rot }]
+  const CARD = [85.6, 53.98];
+  async function cardSheet(job) {
+    const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), sides = [];
+    let dpi = 72;
+    for (const c of job.card) {
+      const bm = await bitmap(c.src), q = turnQ(c.q, c.rot), mm = aspect(q, bm.width, bm.height) >= 1 ? CARD : [CARD[1], CARD[0]];
+      const has = Math.max(Math.max(d(q[0], q[1]), d(q[3], q[2])) / mm[0], Math.max(d(q[0], q[3]), d(q[1], q[2])) / mm[1]) * 25.4;
+      dpi = Math.max(dpi, Math.min(job.dpi, Math.floor(has / 10) * 10)); // never more than the better photo has
+      sides.push({ bm, q, mm });
+    }
+    paper(job.paper);
+    const [PW, PH] = a4px(dpi), px = (v) => Math.round(v / 25.4 * dpi), gap = px(15);
+    const sheet = canvas(PW, PH), g = sheet.getContext("2d", { willReadFrequently: true });
+    g.fillStyle = "#fff"; g.fillRect(0, 0, PW, PH);
+    let y = Math.round((PH - gap - sides.reduce((s, x) => s + px(x.mm[1]), 0)) / 2);
+    for (const { bm, q, mm } of sides) {
+      const W = px(mm[0]), H = px(mm[1]), one = place(warp(bm, q, W, H), W, H, { PW: W, PH: H }, job.mode, dpi, job.inv);
+      g.drawImage(one, Math.round((PW - W) / 2), y);
+      one.width = one.height = 0;
+      if (bm.close) bm.close();
+      y += H + gap;
+    }
+    const k = ((job.rot % 4) + 4) % 4;
+    if (!k) return { cv: sheet, dpi };
+    const cv = canvas(k % 2 ? PH : PW, k % 2 ? PW : PH);
+    cv.getContext("2d").putImageData(new ImageData(turnPixels(g.getImageData(0, 0, PW, PH).data, PW, PH, k), cv.width, cv.height), 0, 0);
+    sheet.width = sheet.height = 0;
+    return { cv, dpi };
+  }
   // A page made from its photo, corners, turn and look. job: { id, src, q,
-  // rot, mode, inv, dpi, paper }; resolves { out (see encode), viewBlob,
-  // thumbBlob, wide, light (0 black … 255 white) }.
+  // rot, mode, inv, dpi, paper, card (see above) }; resolves { out (see
+  // encode), viewBlob, thumbBlob, wide, light (0 black … 255 white), ar (the
+  // page's long side : short side) }.
   // The flat (straightened) page of the last one made is kept: a new look or
   // a turn of that page starts from it instead of the photo (one page only:
   // about 35 MB at 300 dpi). It is never read again after an await: another
@@ -819,13 +852,18 @@
   async function page(job) {
     paper(job.paper);
     const { q, rot, mode, inv } = job, key = job.id + "|" + JSON.stringify(q) + "|" + job.dpi + "|" + job.paper;
-    let own = kept && kept.key === key ? kept : null, cv = own && finish(own.flat, q, rot, mode, own.dpi, inv);
+    let own = !job.card && kept && kept.key === key ? kept : null, cv = own && finish(own.flat, q, rot, mode, own.dpi, inv);
+    if (job.card) {
+      kept = null;
+      const s = await cardSheet(job);
+      cv = s.cv; own = { dpi: s.dpi, light: 255, ar: 0 };
+    }
     if (!cv) {
       kept = own = null; // free the old one first
       const bm = await bitmap(job.src);
       paper(job.paper);
-      const dpi = fitDpi(q, bm.width, bm.height, job.dpi), flat = flatten(bm, q, dpi);
-      kept = own = { key, flat, dpi, light: lightness(flat) };
+      const dpi = fitDpi(q, bm.width, bm.height, job.dpi), flat = flatten(bm, q, dpi), r = aspect(turnQ(q, 0), bm.width, bm.height);
+      kept = own = { key, flat, dpi, light: lightness(flat), ar: Math.max(r, 1 / r) };
       cv = finish(flat, q, rot, mode, dpi, inv) || render(bm, q, rot, mode, dpi, inv);
       if (bm.close) bm.close();
     }
@@ -839,7 +877,7 @@
     };
     const viewBlob = await small(2000, 0.85), thumbBlob = await small(240, 0.8), wide = cv.width > cv.height;
     cv.width = cv.height = 0;
-    return { out, viewBlob, thumbBlob, wide, light: own.light };
+    return { out, viewBlob, thumbBlob, wide, light: own.light, ar: own.ar };
   }
   // ------------------------------------------------------------------ CCITT G4
   // Black and white pages as CCITT Group 4 (ITU-T T.6), what fax machines and
@@ -1052,6 +1090,8 @@
 
   // pdf(pages, meta): a Blob, PDF/A-2b. pages: from encode(); meta: { title, author }
   async function pdf(pages, meta = {}) {
+    // meta.step: in the background, waits for a quiet moment (or throws)
+    const step = meta.step || (() => {});
     const enc = new TextEncoder();
     const parts = [], offsets = [];
     let len = 0;
@@ -1094,7 +1134,8 @@
     // 1 catalog, 2 pages, 3 metadata, 4 ICC, 5 info, 6 the empty glyph of
     // the text font, then per page: page, content, picture and, with text,
     // its font and ToUnicode map
-    const layers = pages.map(textLayer);
+    const layers = [];
+    for (const pg of pages) { await step(); layers.push(textLayer(pg)); }
     let next = 7;
     const nums = layers.map((t) => { const n = next; next += t ? 5 : 3; return n; }), kids = nums;
     // the outline (bookmarks) from the headings: 1 root, then one per entry
@@ -1109,6 +1150,7 @@
     obj(5, "<< /Title " + pdfText(title) + (author ? " /Author " + pdfText(author) : "") + (subject ? " /Subject " + pdfText(subject) : "") + " /Keywords " + pdfText(keywords) + " /Creator " + pdfText(creator) + " /Producer " + pdfText(producer) + " /CreationDate (" + pdfDate + ") /ModDate (" + pdfDate + ") >>");
     obj(6, "<< >>", latin1("500 0 d0"));
     for (let i = 0; i < pages.length; i++) {
+      await step();
       const pg = pages[i], tl = layers[i], n = nums[i], dpi = pg.dpi || 300;
       const W = +(pg.w * 72 / dpi).toFixed(3), H = +(pg.h * 72 / dpi).toFixed(3);
       const raw = latin1("q " + W + " 0 0 " + H + " 0 0 cm /Im0 Do Q\n" + (tl ? tl.ops : "")), z = tl ? await deflate(raw) : null;
