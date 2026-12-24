@@ -126,8 +126,9 @@ app on the unlocked device can upload with them.
   original file stays as it is.
 - Properties of the document and of each page (I): size, paper, resolution,
   text, title, dates.
-- Preview of the finished PDF with PDF.js: a page number at the scroll bar to
-  pull, and a reading mode where the bars slide away.
+- Preview of the finished PDF with PDF.js: zoom with two fingers or a double
+  tap (Ctrl + wheel), a page number at the scroll bar to pull, and a reading
+  mode where the bars slide away.
 - "Send to ScanDoc" (share target) for photos and PDFs on the phone, "Open
   with ScanDoc" (file handlers) on a computer, once installed.
 - Offline, installable, updates itself when opened or brought to the front

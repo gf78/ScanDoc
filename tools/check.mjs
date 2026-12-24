@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const web = join(root, "public"); // what goes on the web server
 const BASE = process.argv.find((a) => /^https?:/.test(a)) || "http://127.0.0.1:8080/";
+const FONT = (process.argv.find((a) => a.startsWith("--font=")) || "").slice(7);
 const SHOTS = process.argv.includes("--shots");
 // a small PDF drawn with lines and words, in the page: a report with a
 // title, text, a chart, a table; nothing real in it. Two pages come from a second PDF
@@ -150,6 +151,8 @@ try {
   const ok = (m) => console.log("ok  " + m);
 
   // no install card or question in the shots: the browser's offer is held back
+  // --font=Verdana: as on systems with a wide font (Linux, the test on GitHub)
+  if (FONT) await cmd("Page.addScriptToEvaluateOnNewDocument", { source: "addEventListener('DOMContentLoaded', () => document.documentElement.style.setProperty('--font', " + JSON.stringify(FONT) + "))" });
   await cmd("Page.addScriptToEvaluateOnNewDocument", { source: "addEventListener('beforeinstallprompt', (e) => e.stopImmediatePropagation(), true); window.showSaveFilePicker = undefined;" }); // nobody answers a system dialog here; "Save as" has its own test
   // 1. start, service worker, offline cache
   await go(BASE + "?lang=" + LANG);
@@ -870,6 +873,21 @@ try {
         if (SHOTS) { await sleep(300); await shot("test/pdf-turned"); }
         await cmd("Emulation.setDeviceMetricsOverride", { width: w, height: hh, deviceScaleFactor: 1.5, mobile: true, screenOrientation: { type: "portraitPrimary", angle: 0 } }); await sleep(400);
         if (await box() !== [w, hh, 0, 0, w, hh, w, hh].join()) fail("the preview is not back upright: " + await box());
+        // two fingers: larger and smaller; the spot between them stays; drawn anew, and no double tap by the way
+        const seen = () => js("(() => { const b = document.querySelector('.preview .pdfpages'), R = b.getBoundingClientRect(), y = R.top + 200, x = R.left + 200, c = [...b.querySelectorAll('.pdfpage')].find((e) => e.getBoundingClientRect().bottom >= y), r = c.getBoundingClientRect(); return JSON.stringify({ z: +getComputedStyle(b).getPropertyValue('--z'), fx: (x - r.left) / r.width, fy: (y - r.top) / r.height, w: c.width / r.width, i: [...b.children].indexOf(c), x, y }); })()").then(JSON.parse);
+        const fingers = async (from, to) => {
+          const { x, y } = await seen(), pts = (d) => [{ x: x - d, y, id: 0 }, { x: x + d, y, id: 1 }];
+          await cmd("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pts(from) });
+          for (let i = 1; i <= 8; i++) { await cmd("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pts(from + (to - from) * i / 8) }); await sleep(20); }
+          await cmd("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(700);
+          return seen();
+        };
+        const p0 = await seen(), p1 = await fingers(40, 100), p2 = await fingers(120, 80), p3 = await fingers(130, 30);
+        const same = (a, b) => a.i === b.i && Math.abs(a.fx - b.fx) < 0.02 && Math.abs(a.fy - b.fy) < 0.02;
+        if (p0.z !== 1 || Math.abs(p1.z - 2.5) > 0.05 || !same(p0, p1) || p1.w < 1 || Math.abs(p2.z - 2.5 * 80 / 120) > 0.05 || !same(p1, p2) || p3.z !== 1 || await js("document.querySelector('.preview .pdfpages').scrollLeft") !== 0) fail("zooming the preview with two fingers: " + JSON.stringify([p0, p1, p2, p3]));
+        const wheel = async (deltaY) => { for (let i = 0; i < 4; i++) await cmd("Input.dispatchMouseEvent", { type: "mouseWheel", x: p0.x, y: p0.y, deltaX: 0, deltaY, modifiers: 2 }); await sleep(500); return seen(); };
+        const w1 = await wheel(-50), w2 = await wheel(60);
+        if (w1.z < 2 || !same(p3, w1) || w2.z !== 1) fail("zooming the preview with Ctrl and the wheel: " + JSON.stringify([p3, w1, w2]));
       }
       await js("App.layers.at(-1)(), true"); await sleep(300);
       // the exact size, also with pages of PDFs and the text read
@@ -1043,16 +1061,32 @@ try {
     await check("start");
     await js("document.querySelector('.home .topend .ibtn:last-child').click(), true"); await check("settings"); if (SHOTS) { await js("document.querySelector('.setrow.upload').scrollIntoView({ block: 'center' }), true"); await shot("test/set-upload"); await js("(() => { const b = document.querySelector('.sheetbody'); b.scrollTop = b.scrollHeight; return true; })()"); await shot("test/set-end"); } await back();
     await js("document.querySelector('.trust').click(), true"); await until("document.querySelectorAll('.sheet .featlist li').length === 10", 3000, "all features"); await check("features"); if (SHOTS) await shot("test/features"); await back();
-    for (const w of [320, 344, 375]) { // the line of promises in one row
+    // the line of promises in one row; with a wide font two are fine
+    const wide = await js("(() => { const g = document.createElement('canvas').getContext('2d'); g.font = '500 12px ' + getComputedStyle(document.documentElement).getPropertyValue('--font'); return g.measureText('Features: On device only No internet No account').width > 270; })()");
+    for (const w of [320, 344, 375]) {
       await cmd("Emulation.setDeviceMetricsOverride", { width: w, height: 700, deviceScaleFactor: 1.5, mobile: true }); await sleep(250);
       const r = JSON.parse(await js("(() => { const b = document.querySelector('.trust').getBoundingClientRect(), k = [...document.querySelectorAll('.trust b, .trust span')].map((x) => x.getBoundingClientRect()); return JSON.stringify([b.left, b.right, new Set(k.map((x) => Math.round(x.top))).size, k.at(-1).right]); })()"));
-      if (r[0] < 0 || r[1] > w || r[2] !== 1 || r[3] > w) faults.push("promises at " + w + " px: " + r);
+      if (r[0] < 0 || r[1] > w || (r[2] !== 1 && !wide) || r[2] > 2 || r[3] > w) faults.push("promises at " + w + " px: " + r);
       if (SHOTS) await shot("test/start-" + w);
     }
     await cmd("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1.5, mobile: true });
     await js("__t.add('#e00000', '#0000e0')"); await until("__t.n() === 2 && App.Making.n === 0", 30000, "two pages"); await sleep(500);
     await js("document.querySelectorAll('.toast').forEach((x) => x.remove()), true");
     await check("pages");
+    { // two fingers: from the editor into the large view, zooming on the way; there larger, smaller, and back to the whole page
+      const st = () => js("(() => { const b = document.querySelector('.pages .pgbig'), m = document.querySelector('.pages .pgmid').getBoundingClientRect(), r = b.getBoundingClientRect(), x = m.left + m.width / 2 + 30, y = m.top + m.height / 2 - 40, s = /scale\\(([\\d.]+)\\)/.exec(b.style.transform); return JSON.stringify({ full: !!document.querySelector('.pages.focus'), s: s ? +s[1] : 1, fx: (x - r.left) / r.width, fy: (y - r.top) / r.height, x, y, cur: App.Doc.cur, rot: App.Doc.pages[0].rot }); })()").then(JSON.parse);
+      const two = async (from, to) => {
+        const { x, y } = await st(), pts = (d) => [{ x: x - d, y, id: 0 }, { x: x + d, y, id: 1 }];
+        await cmd("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pts(from) });
+        for (let i = 1; i <= 8; i++) { await cmd("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pts(from + (to - from) * i / 8) }); await sleep(25); }
+        await cmd("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(600);
+        return st();
+      };
+      const a = await st(), small = await two(100, 60), open = await two(40, 110), more = await two(50, 80), less = await two(80, 60), whole = await two(130, 20);
+      const near = (p, q) => Math.abs(p.fx - q.fx) < 0.03 && Math.abs(p.fy - q.fy) < 0.03;
+      if (a.full || small.full || !open.full || open.s < 1.5 || !(more.s > open.s * 1.3) || !near(open, more) || !(less.s < more.s) || !near(more, less) || !whole.full || whole.s !== 1 || whole.cur !== a.cur || whole.rot !== a.rot) faults.push("two fingers on the page: " + JSON.stringify([a, small, open, more, less, whole]));
+      await js("history.back(), true"); await until("!document.querySelector('.pages.focus')", 3000, "back in the editor"); await sleep(300);
+    }
     // the keyboard alone: from page to page in the strip, the focus stays there
     await js("document.querySelectorAll('.pages .thumb')[0].focus(), true"); await key("Enter", 13);
     await js("document.activeElement.click(), true"); await sleep(200);
@@ -1091,7 +1125,7 @@ try {
     await js("__t.tool(0), true"); await until("!!document.querySelector('.editor')", 8000, "corner editor"); await check("corners");
     const middle = (what) => js("(() => { const e = document.querySelector('" + what + " .topbar .edhint'), g = document.createRange(); g.selectNodeContents(e); const r = g.getBoundingClientRect(); return Math.round((r.left + r.right) / 2 - innerWidth / 2); })()");
     // all words of that bar are there in full, also on small phones and with several photos
-    const words = await js("(() => { const e = document.querySelector('.editor .edhint'), bar = document.querySelector('.editor .topbar'), was = [e.textContent, bar.style.width], bad = []; for (const w of [360, 375]) for (const n of ['', App.t('photoOf', { i: 10, c: 12 }) + ' · ']) for (const k of ['cornersHint', 'pageFound', 'pageNotFound']) { bar.style.width = w + 'px'; e.classList.toggle('long', !!n); e.textContent = n + App.t(k); if (e.scrollHeight > e.clientHeight + 1 || bar.offsetHeight > 57) bad.push([w, k, n, e.scrollHeight, e.clientHeight, bar.offsetHeight].join(' ')); } e.classList.remove('long'); e.textContent = was[0]; bar.style.width = was[1]; return bad.join(' | '); })()");
+    const words = await js("(() => { const e = document.querySelector('.editor .edhint'), bar = document.querySelector('.editor .topbar'), was = [e.textContent, bar.style.width], bad = []; for (const w of [360, 375]) for (const n of ['', App.t('photoOf', { i: 10, c: 12 }) + ' · ']) for (const k of ['cornersHint', 'pageFound', 'pageNotFound']) { bar.style.width = w + 'px'; e.classList.toggle('long', !!n); e.textContent = n + App.t(k); if (e.scrollHeight > e.clientHeight + 1 || bar.offsetHeight > " + (wide ? 66 : 57) + ") bad.push([w, k, n, e.scrollHeight, e.clientHeight, bar.offsetHeight].join(' ')); } e.classList.remove('long'); e.textContent = was[0]; bar.style.width = was[1]; return bad.join(' | '); })()");
     // (narrower than 360 the screen itself must be: the rules look at it)
     if (words) faults.push("words above the corners cut off: " + words);
     if (Math.abs(await middle(".editor")) > 2) faults.push("the words above the corners are not in the middle: " + await middle(".editor"));

@@ -140,8 +140,9 @@ benutzt, kann damit hochladen.
   Originaldatei bleibt, wie sie ist.
 - Eigenschaften des Dokuments und jeder Seite (I): Größe, Papierformat,
   Auflösung, Text, Titel, Daten.
-- Vorschau des fertigen PDFs mit PDF.js: Seitenzahl zum Ziehen an der
-  Bildlaufleiste und ein Lesemodus, in dem die Leisten verschwinden.
+- Vorschau des fertigen PDFs mit PDF.js: Zoom mit zwei Fingern oder
+  Doppeltipp (Strg + Mausrad), Seitenzahl zum Ziehen an der Bildlaufleiste und
+  ein Lesemodus, in dem die Leisten verschwinden.
 - „Senden an ScanDoc“ (Share Target) für Fotos und PDFs am Handy, „Öffnen mit
   ScanDoc“ (File Handler) am Computer, jeweils in der installierten App.
 - Offline, installierbar, aktualisiert sich beim Öffnen oder Zurückholen

@@ -14,7 +14,7 @@
     applyPaper, LOOKS, PHONE, applyTheme, storeAll, app, camera, urls, storePage,
     setHTML, layers, Busy, TT, PROFILE, SHARED,
   } = App;
-  const VERSION = "1.3.0";
+  const VERSION = "1.3.1";
 
   // ------------------------------------------------------------ PDF, save, share
   const canShare = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };
@@ -406,20 +406,69 @@
     life.ends.push(() => seen.disconnect());
     if (life.stop) { seen.disconnect(); return; }
     pages.forEach((p) => seen.observe(p.c));
-    let lastTap = 0;
-    box.addEventListener("pointerup", (ev) => {
-      if (ev.timeStamp - lastTap > 300) { lastTap = ev.timeStamp; return; }
-      lastTap = 0;
-      // where in the box (which may be turned, see holdStill)
-      const r = box.getBoundingClientRect(), on = ev.target.closest(".pdfpage");
-      const x = on ? on.offsetLeft - box.offsetLeft + ev.offsetX - box.scrollLeft : box.clientWidth / 2, y = on ? on.offsetTop - box.offsetTop + ev.offsetY - box.scrollTop : box.clientHeight / 2;
-      const fx = (box.scrollLeft + x) / box.scrollWidth, fy = (box.scrollTop + y) / box.scrollHeight;
-      zoom = zoom === 1 ? 2.5 : 1;
+    // A point on the glass in the box's own terms (it may be turned, see holdStill)
+    const inBox = (cx, cy) => {
+      const r = box.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(box.parentElement).transform), dx = cx - r.left - r.width / 2, dy = cy - r.top - r.height / 2;
+      return [dx * m.a + dy * m.b + box.offsetWidth / 2, dx * m.c + dy * m.d + box.offsetHeight / 2];
+    };
+    // the spot of a page that lies there, to be held while the size changes
+    const spot = (x, y) => {
+      const px = x + box.scrollLeft + box.offsetLeft, py = y + box.scrollTop + box.offsetTop;
+      const p = pages.find((q) => q.c.offsetTop + q.c.offsetHeight >= py) || pages.at(-1);
+      return { c: p.c, fx: (px - p.c.offsetLeft) / p.c.offsetWidth, fy: (py - p.c.offsetTop) / p.c.offsetHeight };
+    };
+    const size = (to, on, x, y) => {
+      zoom = Math.max(1, Math.min(4, to));
       box.classList.toggle("zoomed", zoom > 1);
       box.style.setProperty("--z", zoom);
-      box.scrollLeft = fx * box.scrollWidth - x; box.scrollTop = fy * box.scrollHeight - y;
+      box.classList.toggle("wider", on.c.offsetWidth > box.clientWidth - 24);
+      box.scrollLeft = on.c.offsetLeft - box.offsetLeft + on.fx * on.c.offsetWidth - x;
+      box.scrollTop = on.c.offsetTop - box.offsetTop + on.fy * on.c.offsetHeight - y;
+    };
+    const sharp = () => {
+      const r = box.getBoundingClientRect();
       pages.forEach((p) => { p.w = 0; });
-      for (const p of pages) { const pr = p.c.getBoundingClientRect(); if (pr.bottom > r.top - r.height && pr.top < r.bottom + r.height) draw(p); }
+      for (const p of pages) { const pr = p.c.getBoundingClientRect(); if (pr.bottom > r.top - r.height && pr.top < r.bottom + r.height && pr.right > r.left - r.width && pr.left < r.right + r.width) draw(p); }
+    };
+    // two fingers: larger and smaller, what lies between them stays there
+    let two = null, ended = -1e4;
+    const pair = (ev) => { const [a, b] = ev.touches; return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, at: inBox((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2) }; };
+    box.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 2) return;
+      if (ev.cancelable) ev.preventDefault();
+      const p = pair(ev);
+      two = { d: p.d, z: zoom, on: spot(...p.at) };
+    }, { passive: false });
+    box.addEventListener("touchmove", (ev) => {
+      if (!two || ev.touches.length !== 2) return;
+      if (ev.cancelable) ev.preventDefault();
+      const p = pair(ev);
+      size(two.z * p.d / two.d, two.on, ...p.at);
+    }, { passive: false });
+    for (const k of ["touchend", "touchcancel"]) box.addEventListener(k, (ev) => {
+      if (!two || ev.touches.length > 1) return;
+      two = null; ended = ev.timeStamp;
+      if (zoom < 1.08) size(1, spot(box.clientWidth / 2, box.clientHeight / 2), box.clientWidth / 2, box.clientHeight / 2);
+      sharp();
+    });
+    // the same on a touchpad, and with Ctrl and the wheel
+    let calm = 0;
+    box.addEventListener("wheel", (ev) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      const at = inBox(ev.clientX, ev.clientY);
+      size(zoom * Math.exp(-Math.max(-60, Math.min(60, ev.deltaY)) / 150), spot(...at), ...at);
+      clearTimeout(calm); calm = setTimeout(sharp, 200);
+    }, { passive: false });
+    life.ends.push(() => clearTimeout(calm));
+    let lastTap = 0;
+    box.addEventListener("pointerup", (ev) => {
+      if (two || ev.timeStamp - ended < 400) { lastTap = 0; return; } // fingers of a zoom, no taps
+      if (ev.timeStamp - lastTap > 300) { lastTap = ev.timeStamp; return; }
+      lastTap = 0;
+      const at = inBox(ev.clientX, ev.clientY);
+      size(zoom === 1 ? 2.5 : 1, spot(...at), ...at);
+      sharp();
     });
   }
   // a PDF from the device: the system's file picker (recent files first on
@@ -1027,7 +1076,7 @@
   }
   // the source code on GitHub (the classic mark)
   const REPO = "https://github.com/gf78/ScanDoc";
-  const ghLink = (cls) => { const a = h("a", { class: cls, href: REPO, target: "_blank", rel: "noopener", title: "GitHub", "aria-label": t("sourceCode") + " (GitHub)" }); setHTML(a, ICONS.github + (cls.startsWith("btn") ? "<span>GitHub</span>" : "")); return a; };
+  const ghLink = (cls) => { const a = h("a", { class: cls, href: REPO, target: "_blank", rel: "noopener", title: "GitHub", "aria-label": "GitHub – " + t("sourceCode") }); setHTML(a, ICONS.github + (cls.startsWith("btn") ? "<span>GitHub</span>" : "")); return a; };
   // a page with its corners marked, in the app's colours; in a slow loop
   // the corners find the page, a light reads it, done (still with reduced
   // motion; HERO_ANIM false: the still picture)
