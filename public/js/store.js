@@ -74,7 +74,7 @@
   // a page as stored: no object URLs, no promises
   const plain = (p) => ({
     id: p.id, slot, src: p.src, q: p.q, rot: p.rot, mode: p.mode, dpi: p.dpi, autoRot: !!p.autoRot, inv: !!p.inv, wide: !!p.wide, dark: p.dark == null ? null : !!p.dark, paper: p.paper || "a4",
-    text: p.text || null, textKey: p.textKey || "",
+    text: p.text || null, textKey: p.textKey || "", noText: !!p.noText,
     out: p.out ? { kind: p.out.kind, w: p.out.w, h: p.out.h, comps: p.out.comps, bytes: p.out.bytes, g4: p.out.g4 || null, dpi: p.out.dpi, rot: p.out.rot || 0, ocr: p.out.ocr || null } : null,
     card: p.card || null, ar: p.ar || 0,
     ...(p.pdf ? { pdf: { id: p.pdf.src.id, i: p.pdf.i }, out: null } : null), // its page is drawn anew when looked at

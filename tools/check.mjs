@@ -344,6 +344,26 @@ try {
       await js("history.back(), true");
       await until("!document.querySelector('.pages.focus')", 5000, "out of full screen");
       ok("text of a page shared and copied");
+      { // the text deleted: of one page, of all, taken back, read again; gone from the PDF too, and it stays gone after a turn
+        const words = () => js("(async () => { const r = await App.makePdf(true), m = await App.pdfjs(), d = await m.getDocument({ data: new Uint8Array(await r.blob.arrayBuffer()) }).promise, o = []; for (let i = 1; i <= d.numPages; i++) o.push((await (await d.getPage(i)).getTextContent()).items.some((x) => x.str.trim()) ? 1 : 0); return o.join(''); })()");
+        const press = async (n) => { await js("(() => { const b = document.querySelectorAll('.veil:not(.out) .sheetbtns .btn.link')[1]; if (b.disabled || b.hidden) throw new Error('no button to delete the text'); b.click(); return true; })()"); await sleep(250); };
+        const face = () => js("document.querySelectorAll('.veil:not(.out) .sheetbtns .btn.link')[1].textContent + '|' + (document.querySelector('.pagetext .none') || {}).textContent"), T = (k) => js("App.t('" + k + "')");
+        const undo = async () => { await js("[...document.querySelectorAll('.toast:not(.out) .toastbtn')].pop().click(), true"); await sleep(250); };
+        await js("App.Doc.cur = 0, App.pagesView.paint(), document.querySelector('.pages .infotext:not(.about)').click(), true"); await until("!!document.querySelector('.textsheet')", 3000, "text sheet"); await sleep(300);
+        const r = [await words()];
+        if (SHOTS) await shot("test/ui-textdrop");
+        await press(); r.push(await words());
+        if (await face() !== await T("textAgain") + "|" + await T("textGone")) fail("sheet after deleting the text: " + await face());
+        if (SHOTS) await shot("test/ui-textgone", true);
+        await js("App.Doc.pages[0].rot = 1, App.renderPage(App.Doc.pages[0]).then(() => { App.Doc.pages[0].rot = 0; return App.renderPage(App.Doc.pages[0]); }).then(() => true)"); r.push(await words());
+        await undo(); r.push(await words());
+        await js("document.querySelectorAll('.textsheet .seg button')[1].click(), true"); await sleep(200); await press(); r.push(await words());
+        const info = await js("document.querySelector('.pdfinfo').textContent"), T1 = await js("!!document.querySelector('.pages .infotext:not(.about)')");
+        await press(); await until("App.Doc.pages.every((p) => p.out.ocr && p.out.ocr.lines.length)", 60000, "text read again"); r.push(await words());
+        if (r.join() !== "11,01,01,11,00,11" || !info.includes(await T("ocrOff")) || !T1) fail("deleting the text: " + r + " " + info + T1);
+        await js("document.querySelectorAll('.toast').forEach((x) => x.remove()), history.back(), true"); await until("!document.querySelector('.veil:not(.out)')", 3000, "text sheet closed"); await sleep(300);
+        ok("text deleted from pages and PDF, taken back, read again");
+      }
     }
 
     // 3. the PDF

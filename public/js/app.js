@@ -14,7 +14,7 @@
     applyPaper, LOOKS, PHONE, applyTheme, storeAll, app, camera, urls, storePage,
     setHTML, layers, Busy, TT, PROFILE, SHARED,
   } = App;
-  const VERSION = "1.3.1";
+  const VERSION = "1.4.0";
 
   // ------------------------------------------------------------ PDF, save, share
   const canShare = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };

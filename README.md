@@ -114,7 +114,8 @@ app on the unlocked device can upload with them.
   Edge on Windows and macOS).
 - The recognised text of one page or all, to read, share or copy (the
   T next to “searchable” or in full screen), also only a marked part of it;
-  swipe, the arrows or ← → go from page to page.
+  swipe, the arrows or ← → go from page to page. The text of scanned pages,
+  one or all, can also be deleted: the PDF then holds only the pictures.
 - Identity or bank card: two pages of that shape can go on one sheet, front
   above back, in their real size; and apart again.
 - Open PDFs: one or several, on their own or behind the open scan. Merge

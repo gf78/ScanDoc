@@ -121,7 +121,7 @@
     p.out.inv = inv;
     // the page's text is read once: a new look, turn or resolution keeps it
     // (scan.js turns and scales it into the page); new corners read anew
-    if (p.text && p.textKey === textKey(p) && inv === !!p.text.inv) p.out.ocr = p.text;
+    if (!p.noText && p.text && p.textKey === textKey(p) && inv === !!p.text.inv) p.out.ocr = p.text;
     p.viewBlob = r.viewBlob;
     p.thumbBlob = r.thumbBlob;
     p.wide = r.wide;
@@ -244,6 +244,7 @@
   // now: also a dark page whose invert offer is still open (the PDF waits)
   function ocrStart(p, now) {
     const out = p.out, key = textKey(p);
+    if (p.noText && out) { out.ocr = { lines: [] }; return null; } // its text was deleted
     if (!S.ocr || !out || out.ocr || out.ocrP || out.ocrFailed || !window.OCR || !window.Tesseract) return out && out.ocrP;
     // a dark page: read once it is clear whether it is inverted
     if (p.dark && !p.inv && !p.darkDone && !now) { clearTimeout(p.darkT); p.darkT = setTimeout(() => { p.darkDone = true; ocrStart(p); }, 9000); return null; }
@@ -263,7 +264,7 @@
       p.textKey = key;
       p.textP = window.OCR.read(out, (f) => { out.progress = f; if (Ocr.paint) Ocr.paint(); })
         .then((r) => ({ w: out.w, h: out.h, dpi: out.dpi, ...r, rot: out.rot || 0, inv: out.inv == null ? !!p.inv : out.inv }));
-      const text = await p.textP;
+      const read = await p.textP, text = p.noText ? { lines: [] } : read;
       p.textP = null;
       if (p.textKey === key) p.text = text;
       out.ocr = text;
@@ -276,11 +277,26 @@
     if (Ocr.paint) Ocr.paint();
     return out.ocrP;
   }
+  // the recognised text of scanned pages deleted: they are pictures only, also
+  // after another turn, look or crop. Gives back a way to undo it
+  function dropText(pages) {
+    const was = pages.map((p) => [p, p.text, p.textKey]);
+    for (const p of pages) { p.noText = true; p.text = null; if (p.out) p.out.ocr = { lines: [] }; storePage(p); }
+    return () => { for (const [p, text, key] of was) if (Doc.pages.includes(p)) { p.text = text; p.textKey = key; readAgain([p]); } };
+  }
+  // and read again (or taken from what is still known)
+  function readAgain(pages) {
+    for (const p of pages) {
+      p.noText = false;
+      if (p.out) { p.out.ocr = p.out.ocrP = null; p.out.ocrFailed = false; if (p.text && p.textKey === textKey(p) && !!p.inv === !!p.text.inv) p.out.ocr = p.text; else ocrStart(p, true); }
+      storePage(p);
+    }
+  }
   const ocrPending = (outs) => outs.filter((o) => o.ocrP && !o.ocr && !o.ocrFailed);
 
   Object.assign(App, {
     bitmap, Doc, renderPage, urls, storePage, saveDoc, clearDoc, pageFile, photoFiles, pageText, docName, stdName,
-    sharpView, Ocr, Making, pagesMade, ocrStart, ocrPending, lastNo, docExported,
+    sharpView, Ocr, Making, pagesMade, ocrStart, ocrPending, dropText, readAgain, lastNo, docExported,
     pagesAsImages, saveFiles, newId, Shot, keepShot, cleanName, fillName, NAME_DEF, storeAll,
   });
 })();

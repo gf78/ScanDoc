@@ -184,11 +184,11 @@
       const i = cardAt();
       if (i < 0) return;
       const two = [Doc.pages[i], Doc.pages[i + 1]];
-      swap(two, () => [{ id: newId(), src: two[0].src, q: two[0].q, rot: 0, mode: two[0].mode, autoRot: true, card: two.map((p) => ({ src: p.src, q: p.q, rot: p.rot })) }], "cardDone");
+      swap(two, () => [{ id: newId(), src: two[0].src, q: two[0].q, rot: 0, mode: two[0].mode, autoRot: true, noText: two.every((p) => p.noText), card: two.map((p) => ({ src: p.src, q: p.q, rot: p.rot })) }], "cardDone");
     }
     function apart(p) {
       if (!p || !p.card || !Doc.pages.includes(p)) return;
-      swap([p], () => p.card.map((c) => ({ id: newId(), src: c.src, q: c.q, rot: c.rot, mode: p.mode, autoRot: true })));
+      swap([p], () => p.card.map((c) => ({ id: newId(), src: c.src, q: c.q, rot: c.rot, mode: p.mode, autoRot: true, noText: !!p.noText })));
     }
     const cardBtn = h("button", { class: "cardbtn", type: "button", hidden: true, onclick: (ev) => { ev.stopPropagation(); if (cur() && cur().card) apart(cur()); else together(); } });
     const tool = (ic, label, fn) => h("button", { class: "tool", type: "button", title: label, "aria-label": label, onclick: fn }, icon(ic), h("small", { text: label }));
@@ -341,17 +341,33 @@
       const btns = () => (box ? ["primary", "tonal", "link"].map((k) => box.querySelector(".sheetbtns .btn." + k)) : []); // share, copy, select all
       const label = () => btns().slice(0, 2).forEach((b, i) => { b.lastChild.textContent = t(i ? (sel ? "copySel" : "copyText") : sel ? "shareSel" : "shareText"); if (i) btns()[2].lastChild.textContent = t(isAll(sel) ? "selectNone" : "selectAll"); });
       const waiting = () => (all ? Doc.pages : [cur()]).some((p) => p && (p.pdf ? p.pdfText == null : S.ocr && p.out && !p.out.ocr && !p.out.ocrFailed));
+      // the text of scanned pages can be deleted (a PDF keeps its own), and read again
+      const scans = () => (all ? Doc.pages : [cur()]).filter((p) => p && !p.pdf), gone = () => scans().length > 0 && scans().every((p) => p.noText);
+      const dropFace = () => {
+        const b = box && box.querySelectorAll(".sheetbtns .btn.link")[1];
+        if (!b) return;
+        b.lastChild.textContent = t(gone() ? "textAgain" : "textDrop");
+        b.hidden = !S.ocr || !scans().length;
+        b.disabled = !gone() && (waiting() || !scans().some((p) => pageText(p)));
+      };
+      const drop = () => {
+        if (gone()) { App.readAgain(scans()); paint(); fill(true); return; }
+        const them = scans().filter((p) => !p.noText), undo = App.dropText(them);
+        toast(t(them.length > 1 ? "textsDropped" : "textDropped", { n: them.length }), "", 5000, () => { undo(); if (pagesView.paint) paint(); if (area.isConnected) fill(true); });
+        paint(); fill(true);
+      };
       function fill(fresh) {
         text = all ? allText() : pageText(cur());
         const wait = waiting();
         // paragraphs with a small gap, a line between pages
         area.replaceChildren(...(text ? text.split(LINE).map((pg, i) => [i ? h("hr") : null, ...pg.split("\n\n").map((x) => h("p", { text: x }))]).flat().filter(Boolean) : []),
-          ...(wait || !text ? [h("p", { class: "none", text: t(wait ? "textReading" : "textNone") })] : []));
+          ...(wait || !text ? [h("p", { class: "none", text: t(wait ? "textReading" : gone() ? "textGone" : "textNone") })] : []));
         area.classList.toggle("empty", !text);
         at.textContent = all ? t("textCount", { n: Doc.pages.length }) : t("pageNo", { i: Doc.cur + 1, c: Doc.pages.length });
         for (const [b, off] of [[prev, Doc.cur === 0], [next, Doc.cur === Doc.pages.length - 1]]) { b.style.visibility = all ? "hidden" : ""; b.setAttribute("aria-disabled", String(off)); }
         [...seg.children].forEach((b, i) => { b.classList.toggle("on", !!i === all); b.setAttribute("aria-pressed", String(!!i === all)); });
         for (const b of btns()) b.disabled = !text;
+        dropFace();
         if (!fresh) return;
         sel = ""; label();
         const sb = area.closest(".sheetbody"); if (sb) sb.scrollTop = 0;
@@ -389,12 +405,14 @@
       const ends = modal({ title, body, wide: true, buttons: [
         { label: t("shareText"), kind: "primary", icon: "shareSheet", run: () => App.shareText({ title: docName(), text: held || text }, "noShareText", "copyText") },
         { label: t("copyText"), kind: "tonal", icon: "copy", run: () => copyText(held || text) },
-        { label: t("selectAll"), run: () => { if (isAll(held)) getSelection().removeAllRanges(); else selectAll(); } }] });
+        { label: t("selectAll"), run: () => { if (isAll(held)) getSelection().removeAllRanges(); else selectAll(); } },
+        { label: t("textDrop"), run: drop }] });
       box = body.closest(".sheet");
       const hold = () => { held = sel; }; // a press may take the marking away
       box.querySelector(".sheetbtns").addEventListener("pointerdown", hold, true);
       box.querySelector(".sheetbtns").addEventListener("keydown", hold, true);
       for (const b of btns()) b.disabled = !text;
+      dropFace();
       document.addEventListener("selectionchange", onSel);
       document.addEventListener("keydown", onKey, true);
       const live = setInterval(() => { if (area.querySelector(".none") && !sel) fill(); }, 700); // text still being read
@@ -659,8 +677,8 @@
     // switched in the settings)
     const info = h("p", { class: "pdfinfo muted" });
     function ocrPaint() {
-      const some = !!allText();
-      textBtn.hidden = !some;
+      const some = !!allText(), gone = S.ocr && Doc.pages.some((p) => p.noText); // deleted text can be read again there
+      textBtn.hidden = !some && !gone;
       const every = Doc.pages.map((p) => p.out).filter(Boolean), outs = every.filter((o) => o.kind !== "pdf"), pend = outs.filter((o) => !o.ocr && !o.ocrFailed); // being read or still to read
       const dpis = outs.map((o) => o.dpi), lo = Math.min(...dpis), hi = Math.max(...dpis);
       // first an estimate (≈), then the size of the PDF made in the background
@@ -673,9 +691,9 @@
       if (!outs.length) { if (some) parts.push(t("pdfSearchable")); } // only pages of PDFs
       else {
       parts.push(link(outs.length ? (lo === hi ? lo : lo + "–" + hi) + " dpi" : S.dpi + " dpi", "dpi"));
-      parts.push(!S.ocr ? link(t("ocrOff"), "ocr") : pend.length ? t("ocrBusy", { n: pend.length }) : outs.some((o) => o.ocrFailed) ? t("ocrSomeFailed") : link(t("pdfSearchable"), "ocr"));
+      parts.push(!S.ocr ? link(t("ocrOff"), "ocr") : pend.length ? t("ocrBusy", { n: pend.length }) : outs.some((o) => o.ocrFailed) ? t("ocrSomeFailed") : gone && !some ? t("ocrOff") : link(t("pdfSearchable"), "ocr"));
       }
-      info.replaceChildren(h("span", {}, parts.flatMap((x, i) => (i ? [" · ", x] : [x]))), ...(some ? [infoText] : []));
+      info.replaceChildren(h("span", {}, parts.flatMap((x, i) => (i ? [" · ", x] : [x]))), ...(some || gone ? [infoText] : []));
       info.classList.toggle("busytext", !!(S.ocr && pend.length));
     }
     // sharing is the main way; saving the second

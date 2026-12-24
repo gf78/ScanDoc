@@ -127,7 +127,9 @@ benutzt, kann damit hochladen.
   und macOS).
 - Erkannten Text einer oder aller Seiten lesen, teilen oder kopieren
   (das T neben „durchsuchbar“ oder im Vollbild), auch nur einen markierten
-  Teil; geblättert wird mit Wischen, Pfeilen oder ← →.
+  Teil; geblättert wird mit Wischen, Pfeilen oder ← →. Der Text
+  gescannter Seiten, einer oder aller, lässt sich auch löschen: Das PDF enthält
+  dann nur noch die Bilder.
 - Ausweis oder Bankkarte: Zwei Seiten in dieser Form lassen sich in echter
   Größe auf ein Blatt setzen, Vorder- über Rückseite, und wieder trennen.
 - PDFs öffnen: eines oder mehrere, allein oder hinter dem offenen Scan.
