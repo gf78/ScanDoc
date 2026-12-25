@@ -344,6 +344,22 @@ try {
       await js("history.back(), true");
       await until("!document.querySelector('.pages.focus')", 5000, "out of full screen");
       ok("text of a page shared and copied");
+      { // the search in scanned pages: a word is marked where it stands, also after a turn
+        await js("App.Doc.cur = 1, App.pagesView.paint(), document.querySelector('.pages .findbtn').click(), true"); await sleep(200);
+        await js("(() => { const i = document.querySelector('.findbox .input'); i.value = 'jahresab'; i.dispatchEvent(new Event('input')); return true; })()");
+        const spot = "JSON.stringify((() => { const m = document.querySelector('.pgmarks i').getBoundingClientRect(), b = document.querySelector('.pgbig').getBoundingClientRect(); return [(m.left - b.left) / b.width, (m.top - b.top) / b.height, (m.right - b.left) / b.width, (m.bottom - b.top) / b.height]; })())";
+        await until("!!document.querySelector('.pgmarks i')", 5000, "word marked on a scanned page"); await sleep(300);
+        const a = JSON.parse(await js(spot));
+        if (SHOTS) await shot("test/find-scan");
+        const word = JSON.parse(await js("JSON.stringify((() => { const o = App.Doc.pages[App.Doc.cur].out.ocr, w = o.lines.flatMap((l) => l.words).find((x) => /jahresab/i.test(x.t)); return [w.x / o.w, w.y / o.h, (w.x + w.w) / o.w, (w.y + w.h) / o.h]; })())"));
+        if ([0, 1, 3].some((i) => Math.abs(a[i] - word[i]) > 0.01) || !(a[2] < word[2] && a[2] > a[0])) fail("place of the word found: " + JSON.stringify([a, word]));
+        await js("App.Doc.pages[App.Doc.cur].rot = 1, App.renderPage(App.Doc.pages[App.Doc.cur]).then(() => { App.pagesView.paint(); return true; })"); await sleep(600);
+        const b = JSON.parse(await js(spot)), want = [1 - a[3], a[0], 1 - a[1], a[2]];
+        if (want.some((v, i) => Math.abs(v - b[i]) > 0.01)) fail("place of the word on the turned page: " + JSON.stringify([b, want]));
+        await js("App.Doc.pages[App.Doc.cur].rot = 0, App.renderPage(App.Doc.pages[App.Doc.cur]).then(() => { App.pagesView.paint(); return true; })"); await sleep(300);
+        await js("history.back(), true"); await until("!document.querySelector('.pages.finding')", 3000, "search closed by Back"); await sleep(300);
+        ok("search in scanned pages, the word marked, also on a turned page");
+      }
       { // the text deleted: of one page, of all, taken back, read again; gone from the PDF too, and it stays gone after a turn
         const words = () => js("(async () => { const r = await App.makePdf(true), m = await App.pdfjs(), d = await m.getDocument({ data: new Uint8Array(await r.blob.arrayBuffer()) }).promise, o = []; for (let i = 1; i <= d.numPages; i++) o.push((await (await d.getPage(i)).getTextContent()).items.some((x) => x.str.trim()) ? 1 : 0); return o.join(''); })()");
         const press = async (n) => { await js("(() => { const b = document.querySelectorAll('.veil:not(.out) .sheetbtns .btn.link')[1]; if (b.disabled || b.hidden) throw new Error('no button to delete the text'); b.click(); return true; })()"); await sleep(250); };
@@ -353,6 +369,7 @@ try {
         const r = [await words()];
         if (SHOTS) await shot("test/ui-textdrop");
         await press(); r.push(await words());
+        if (!await js("document.querySelector('.pdfinfo').textContent.includes(App.t('pdfPartly'))")) fail("text of one page deleted: " + await js("document.querySelector('.pdfinfo').textContent"));
         if (await face() !== await T("textAgain") + "|" + await T("textGone")) fail("sheet after deleting the text: " + await face());
         if (SHOTS) await shot("test/ui-textgone", true);
         await js("App.Doc.pages[0].rot = 1, App.renderPage(App.Doc.pages[0]).then(() => { App.Doc.pages[0].rot = 0; return App.renderPage(App.Doc.pages[0]); }).then(() => true)"); r.push(await words());
@@ -620,6 +637,35 @@ try {
     }
   }
   if (part(5)) {
+    { // the search: only the pages with the word stay in the strip, arrows go from one to the next, and it is marked
+      await fresh();
+      await js("(" + demoPdf + ")('" + LANG + "')"); await until("App.Doc.pages.every((p) => p.pdfText != null) && !!document.querySelector('.pages .findbtn:not(.off)')", 15000, "magnifier in the title bar");
+      const look = (q) => js("(() => { const i = document.querySelector('.findbox .input'); i.value = " + JSON.stringify(q) + "; i.dispatchEvent(new Event('input')); return true; })()").then(() => sleep(400));
+      const state = () => js("[[...document.querySelectorAll('.pages .thumb')].map((x) => +!x.hidden).join(''), App.Doc.cur, document.querySelectorAll('.pgmarks i').length, document.querySelector('.findsays').textContent.replace(/\\D/g, '')].join('|')");
+      const key = async (k, code, modifiers = 0) => { for (const type of ["rawKeyDown", "keyUp"]) await cmd("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: code, modifiers }); await sleep(500); };
+      await js("App.Doc.cur = 0, App.pagesView.paint(), document.querySelector('.pages .findbtn').click(), true"); await sleep(300);
+      if (await js("document.activeElement !== document.querySelector('.findbox .input') || document.querySelector('.titlebtn').offsetWidth > 0")) fail("search field in place of the title");
+      const got = [];
+      await look("22,"); await look(LANG === "de" ? "grundriss" : "FLOOR  plan"); got.push(await state());
+      await look(LANG === "de" ? "LESEPLATZE" : "places"); await js("document.querySelector('.findbox .input').blur(), true"); got.push(await state());
+      if (!/^[1-6] (of|von) 7 /.test(await js("document.querySelector('.pdfinfo').textContent"))) fail("pages found, in the line below: " + await js("document.querySelector('.pdfinfo').textContent"));
+      if (SHOTS) await shot("test/find");
+      const bad = await js(fits); if (bad) fail("search: " + bad);
+      await js("document.querySelector('.pages .pgzoom').click(), true"); await sleep(500);
+      if (!await js("document.querySelectorAll('.pages.focus .pgmarks i').length")) fail("nothing marked in full screen");
+      if (SHOTS) await shot("test/find-full");
+      await key("End", 35); const last = await js("App.Doc.cur"); await key("ArrowRight", 39); const still = await js("App.Doc.cur"); await key("Home", 36); const first = await js("App.Doc.cur");
+      await js("history.back(), true"); await sleep(500);
+      const strip = (await state()).split("|")[0]; if (first !== strip.indexOf("1") || last !== strip.lastIndexOf("1") || still !== last) fail("from page to page in a search: " + [strip, first, last, still]);
+      await look("qqqq"); got.push(await state());
+      if (SHOTS) await shot("test/find-none");
+      await js("document.querySelector('.findbar .ibtn').click(), true"); await sleep(400); got.push(await js("[...document.querySelectorAll('.pages .thumb')].every((x) => !x.hidden) + '|' + document.querySelectorAll('.pgmarks i').length + '|' + (document.querySelector('.titlebtn').offsetWidth > 0)"));
+      await key("f", 70, 2); if (!await js("!!document.querySelector('.pages.finding')")) fail("Ctrl + F");
+      await js("history.back(), true"); await sleep(400);
+      if (!/^0000010\|5\|1\|1$/.test(got[0]) || !/^01+0*1*\|\d\|[1-9]\d*\|\d+$/.test(got[1]) || !/^0000000\|\d\|0\|$/.test(got[2]) || got[3] !== "true|0|true") fail("search: " + JSON.stringify(got));
+      await js("App.pagesView.close(), App.clearDoc(), true"); await sleep(600);
+      ok("search as you type: pages filtered, words marked, back to all pages");
+    }
     { // pages of a finished PDF in the same editor: moved, turned, deleted, added; still text, not pictures
       await fresh();
       await js(`window.__pdf = (words, name) => { const o = [], n = words.length, objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [" + words.map((_, i) => 4 + i * 2 + " 0 R").join(" ") + "] /Count " + n + " >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]; let s = "%PDF-1.4\\n"; words.forEach((w, i) => { const c = "BT /F1 48 Tf 72 700 Td (" + w + ") Tj ET"; objs.push(w === "Delta" ? "<< /Contents " + (5 + i * 2) + " 0 R /Type /Page /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Parent 2 0 R >>" : "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate " + (w === "Beta" ? 90 : 0) + " /Resources << /Font << /F1 3 0 R >> >> /Contents " + (5 + i * 2) + " 0 R >>", "<< /Length " + c.length + " >>\\nstream\\n" + c + "\\nendstream"); }); objs.forEach((b, i) => { o.push(s.length); s += i + 1 + " 0 obj\\n" + b + "\\nendobj\\n"; }); const x = s.length; s += "xref\\n0 " + (objs.length + 1) + "\\n0000000000 65535 f \\n" + o.map((v) => String(v).padStart(10, "0") + " 00000 n \\n").join("") + "trailer << /Size " + (objs.length + 1) + " /Root 1 0 R >>\\nstartxref\\n" + x + "\\n%%EOF"; return new File([s], name || "words.pdf", { type: "application/pdf" }); }; App.download = (f) => { window.__out = f; }; window.__save = App.saveFiles; App.saveFiles = async (fs) => { window.__parts = fs; }; window.__read = async (f) => { const m = await App.pdfjs(), d = await m.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise, a = []; for (let i = 1; i <= d.numPages; i++) { const p = await d.getPage(i); a.push((await p.getTextContent()).items.map((x) => x.str).join('') + p.rotate); } return a.join(); }; { const w = [], box = (s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return r.width ? [r.left, r.top, r.width, r.height].map(Math.round) : null; }; window.__steps = w; App.openPdfs([__pdf(["Alpha", "Beta", "Gamma"])]); const look = () => { const v = document.querySelector(".pages:not(.bare)") ? ".pages:not(.bare) " : ".bare "; const b = document.querySelector(v + ".pgblank"); w.push({ v, page: b && !b.hidden ? box(v + ".pgblank") : box(v + ".pgbig"), zoom: box(v + ".pgzoom"), tools: box(v + ".tools"), row: box(v + ".row2") }); if (w.length < 400 && !(v !== ".bare " && b.hidden)) requestAnimationFrame(look); }; look(); } true`);
@@ -847,6 +893,25 @@ try {
       await js("document.querySelector('.pages .infotext.about').click(), true"); await until("/Letter|A4|mm/.test((document.querySelector('.facts') || {}).textContent || '')", 3000, "properties of a scanned page");
       if (SHOTS) { await sleep(300); await shot("test/scan-facts"); }
       await js("history.back(), true"); await until("!document.querySelector('.veil:not(.out)')", 3000, "properties closed");
+      if (!await js("document.querySelector('.pdfinfo').textContent.includes(App.t('pdfPartly'))")) fail("a scan without text beside pages with text: " + await js("document.querySelector('.pdfinfo').textContent"));
+      { // the line about the PDF stays one line, also on small phones, also in a search
+        const line = () => js("(() => { const i = document.querySelector('.pdfinfo'), s = i.firstChild.getBoundingClientRect(), t = i.lastChild.getBoundingClientRect(); return [i.textContent, s.height < 26 && s.left >= 0 && t.right <= innerWidth && i.scrollWidth <= i.clientWidth + 12].join('|'); })()"), seenLines = [];
+        for (const w of [320, 360, 375]) {
+          await cmd("Emulation.setDeviceMetricsOverride", { width: w, height: 812, deviceScaleFactor: 1.5, mobile: true }); await sleep(300); seenLines.push(w + " " + await line());
+          await js("document.querySelector('.pages .findbtn').click(), true"); await js("(() => { const i = document.querySelector('.findbox .input'); i.value = 'a'; i.dispatchEvent(new Event('input')); return true; })()"); await sleep(200);
+          seenLines.push(w + " " + await line()); await js("history.back(), true"); await until("!document.querySelector('.pages.finding')", 3000, "search closed"); await js("App.Doc.cur = 1, App.pagesView.paint(), true"); await sleep(200);
+        }
+        if (seenLines.some((x) => !x.endsWith("|true") || !x.includes(LANG === "de" ? "tlw. durchsuchbar" : "partly searchable"))) fail("the line about the PDF: " + JSON.stringify(seenLines));
+        console.log("    " + seenLines.join("  "));
+      }
+      { // nothing to search and text recognition off: the grey magnifier leads to the setting
+        await js("window.__all = App.Doc.pages.slice(), App.Doc.pages = [__all[1]], App.Doc.cur = 0, App.pagesView.paint(), true"); await sleep(200);
+        const grey = await js("document.querySelector('.findbtn').classList.contains('off')"); await js("document.querySelector('.findbtn').click(), true");
+        await until("!!document.querySelector('.sheet [data-key=\"ocr\"]')", 3000, "from the grey magnifier to the setting"); await sleep(400);
+        await js("history.back(), true"); await until("!document.querySelector('.veil:not(.out)')", 3000, "settings closed"); await sleep(300);
+        await js("App.Doc.pages = __all, App.Doc.cur = 1, App.pagesView.paint(), true"); await sleep(300);
+        if (!grey || await js("document.querySelector('.findbtn').classList.contains('off')")) fail("grey magnifier without text only");
+      }
       if (mixed !== "000003") fail("tools for a scan among PDF pages: " + mixed);
       if (SHOTS) { await sleep(600); await calm(); await shot("test/pdf-mixed"); }
       const both = await js("(async () => { const r = await App.makePdf(); window.__mix = r.blob; return (await __read(r.blob)) + ' ' + /\\/Subtype ?\\/Image/.test(await r.blob.text()); })()");
@@ -1080,7 +1145,7 @@ try {
     await fresh();
     await check("start");
     await js("document.querySelector('.home .topend .ibtn:last-child').click(), true"); await check("settings"); if (SHOTS) { await js("document.querySelector('.setrow.upload').scrollIntoView({ block: 'center' }), true"); await shot("test/set-upload"); await js("(() => { const b = document.querySelector('.sheetbody'); b.scrollTop = b.scrollHeight; return true; })()"); await shot("test/set-end"); } await back();
-    await js("document.querySelector('.trust').click(), true"); await until("document.querySelectorAll('.sheet .featlist li').length === 10", 3000, "all features"); await check("features"); if (SHOTS) await shot("test/features"); await back();
+    await js("document.querySelector('.trust').click(), true"); await until("document.querySelectorAll('.sheet .featlist li').length === 11", 3000, "all features"); await check("features"); if (SHOTS) await shot("test/features"); await back();
     // the line of promises in one row; with a wide font two are fine
     const wide = await js("(() => { const g = document.createElement('canvas').getContext('2d'); g.font = '500 12px ' + getComputedStyle(document.documentElement).getPropertyValue('--font'); return g.measureText('Features: On device only No internet No account').width > 270; })()");
     for (const w of [320, 344, 375]) {

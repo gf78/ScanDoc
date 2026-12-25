@@ -87,7 +87,7 @@ app on the unlocked device can upload with them.
 - Automatic turning: a quick text check makes sideways or upside-down pages
   upright, also with text recognition off.
 - Keyboard on a computer: ← → pages, Ctrl + ← → move a page, R / Shift+R
-  turn, Del delete, F full screen, + − 0 zoom, I properties, Ctrl+S save,
+  turn, Del delete, F full screen, + − 0 zoom, I properties, Ctrl+F search, Ctrl+S save,
   Ctrl+P print, Enter take a page, Space take a photo, Esc back.
 - Looks per page: colour, grey, black & white (1-bit CCITT G4, like office scanners: small files), photo.
 - A4 or US Letter; 300 dpi by default (200 / 150 dpi in the settings).
@@ -116,6 +116,9 @@ app on the unlocked device can upload with them.
   T next to “searchable” or in full screen), also only a marked part of it;
   swipe, the arrows or ← → go from page to page. The text of scanned pages,
   one or all, can also be deleted: the PDF then holds only the pictures.
+- Search as you type (the magnifier in the title bar, Ctrl+F): only the pages
+  with the words stay in the strip, and they are marked on the page. Scans
+  and PDFs; capitals and accents do not matter.
 - Identity or bank card: two pages of that shape can go on one sheet, front
   above back, in their real size; and apart again.
 - Open PDFs: one or several, on their own or behind the open scan. Merge
@@ -245,6 +248,7 @@ are kept from the last version.
 | `public/js/device.js` | screen stays on, kept storage, number on the app icon |
 | `public/js/app.js` | export, preview, settings sheet, start screen, updates |
 | `public/js/scan.js`, `scan-worker.js` | page detection, straightening, filters, PDF writer; the worker that makes the pages |
+| `public/js/find.js` | where words stand on a page, for the search |
 | `public/js/ocr.js` | text recognition and turn check (Tesseract worker) |
 | `public/js/store.js` | the open document in IndexedDB, settings |
 | `public/js/upload.js` | optional upload: WebDAV, HTTP, its settings sheet |

@@ -14,7 +14,7 @@
     applyPaper, LOOKS, PHONE, applyTheme, storeAll, app, camera, urls, storePage,
     setHTML, layers, Busy, TT, PROFILE, SHARED,
   } = App;
-  const VERSION = "1.4.0";
+  const VERSION = "1.5.0";
 
   // ------------------------------------------------------------ PDF, save, share
   const canShare = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["%PDF-"], "a.pdf", { type: "application/pdf" })] })); } catch { return false; } };
@@ -805,10 +805,10 @@
   // what ScanDoc does, in short points: the promises first (the line on the
   // start screen shows some of them; a tap opens all), then the features
   const TRUST = [["phone", "trustLocal"], ["offline", "trustOffline"], ["eyeOff", "trustNoTrack"], ["userOff", "trustNoAccount"]];
-  const FEATS = [["pageFind", 1], ["text", 2], ["invert", 3], ["edit", 4], ["shareSheet", 5], ["picture", 6], ["lock", 7], ["install", 8]];
+  const FEATS = [["pageFind", 1], ["text", 2], ["search", 9], ["invert", 3], ["edit", 4], ["shareSheet", 5], ["picture", 6], ["lock", 7], ["install", 8]];
   const point = (ic, title, text) => h("li", null, h("span", { class: "featic", "aria-hidden": "true", html: ICONS[ic] }), h("div", null, h("b", { text: t(title) }), h("span", { class: "muted", text: t(text) })));
   const allFeats = async () => { if (await modal({ title: t("featTitle"), wide: true, buttons: [{ label: t("shareApp"), kind: "primary", value: true, icon: "shareSheet" }],
-    body: h("ul", { class: "featlist" }, TRUST.map(([ic, k]) => point(ic, k, k + "Text")), FEATS.slice(0, 6).map(([ic, n]) => point(ic, "f" + n, "f" + n + "t"))) })) shareApp(); };
+    body: h("ul", { class: "featlist" }, TRUST.map(([ic, k]) => point(ic, k, k + "Text")), FEATS.slice(0, 7).map(([ic, n]) => point(ic, "f" + n, "f" + n + "t"))) })) shareApp(); };
 
   // ------------------------------------------------------------ install
   // Chrome/Edge/Samsung: the browser's own prompt (beforeinstallprompt);
@@ -1032,7 +1032,7 @@
   const panelBtns = () => h("div", { class: "promobtns" },
     ghLink("btn small ghost"),
     h("button", { class: "btn small", type: "button", onclick: shareApp }, icon("shareSheet"), h("span", { text: t("shareApp") })));
-  // what ScanDoc does, in eight short points
+  // what ScanDoc does, in short points
   function featPanel() {
     return h("aside", { class: "promo feat", "aria-label": t("featTitle") },
       ibtn("close", t("notNow"), () => { Store.set("featHide", true); paintHome(); }, "promoclose"),

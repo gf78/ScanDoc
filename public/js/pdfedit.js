@@ -183,6 +183,14 @@
   function pdfTidy(cur) {
     Doc.pages.forEach((p, i) => { if (p.pdf && p.view && Math.abs(i - cur) > 6) { URL.revokeObjectURL(p.view); p.view = p.viewBlob = null; } });
   }
+  // a piece of text on its page v, as find.js wants it. It stands on its base
+  // line: a little of its height is below
+  function spot(it, v, style) {
+    const [a, b, c, d, e, f] = it.transform, along = Math.hypot(a, b) || 1, up = Math.hypot(c, d) || 1, hh = it.height || up;
+    const at = (s, r) => { const [x, y] = v.convertToViewportPoint(e + a / along * s + c / up * r, f + b / along * s + d / up * r); return [x / v.width, y / v.height]; };
+    const [x, y] = at(0, -0.22 * hh), [x1, y1] = at(it.width, -0.22 * hh), [x2, y2] = at(0, 0.88 * hh);
+    return { t: it.str + (it.hasEOL ? " " : ""), x, y, ux: x1 - x, uy: y1 - y, vx: x2 - x, vy: y2 - y, font: style && style.fontFamily };
+  }
   // the text of the pages, one after the other, in the background
   let reading = false;
   async function pdfTexts() {
@@ -191,15 +199,19 @@
     try {
       for (let p; (p = Doc.pages.find((x) => x.pdf && x.pdfText == null));) {
         let s = "", y = null;
+        const spots = []; // where the pieces stand, for the search (find.js)
         try {
           const { doc } = await openSrc(p.pdf.src);
-          for (const it of (await (await doc.getPage(p.pdf.i + 1)).getTextContent()).items) {
+          const pg = await doc.getPage(p.pdf.i + 1), v = pg.getViewport({ scale: 1 }), { items, styles } = await pg.getTextContent();
+          for (const it of items) {
             if (it.str == null) continue;
+            if (it.str || it.hasEOL) spots.push(spot(it, v, styles[it.fontName]));
             if (it.str.trim()) { if (y != null && Math.abs(y - it.transform[5]) > it.height * 1.9) s += "\n"; y = it.transform[5]; }
             s += it.str + (it.hasEOL ? "\n" : "");
           }
         } catch { /* no text, then */ }
         p.pdfText = s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        p.pdfSpots = spots;
       }
     } finally { reading = false; }
     if (App.pagesView.ocrPaint) App.pagesView.ocrPaint();

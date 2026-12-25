@@ -6,7 +6,7 @@
   const {
     Doc, h, t, icon, busy, renderPage, toast, urls, storePage, saveDoc, clearDoc,
     editCorners, camera, pageFile, layerClose, layerOpen, S, docName, modal, ibtn,
-    sharpView, Ocr, newId, pagesMade, pageText,
+    sharpView, Ocr, newId, pagesMade, pageText, find, wanted, unread,
   } = App;
   // ------------------------------------------------------------ the pages
   // The page big (swipe to the next / previous), its tools (corners, turn,
@@ -27,6 +27,14 @@
     const look = h("div", { class: "seg", role: "radiogroup", "aria-label": t("look") },
       ...LOOKS.map(([m, k]) => h("button", { type: "button", role: "radio", "data-m": m, text: t(k), onclick: () => setLook(m) })));
     const cur = () => Doc.pages[Doc.cur];
+    // The search: while something is looked for, only the pages with it are
+    // there (strip, swipe, arrows), and it is marked on the page shown.
+    // hits: page → its finds (find.js)
+    const seek = { on: false, q: "", hits: new Map(), n: 0 };
+    const isThere = (i) => !seek.q || seek.hits.has(Doc.pages[i]);
+    // the next (1) or previous (-1) page that is there; -1: none
+    function near(go, i = Doc.cur) { do i += go; while (Doc.pages[i] && !isThere(i)); return Doc.pages[i] ? i : -1; }
+    const firstPage = () => near(1, -1), lastPage = () => near(-1, Doc.pages.length);
     async function again(p, text = "pageWorking") {
       busy(true, t(text));
       try { await renderPage(p); } catch (e) { toast(t("pageFailed") + " " + (e.message || ""), "err"); }
@@ -294,7 +302,7 @@
     }
     // the pages in the strip: hold and drag to reorder
     App.edgesX(strip);
-    const sorter = App.sortStrip(strip, (from, to) => {
+    const sorter = App.sortStrip(strip, (from, to) => { // (not while a search shows only some of them)
       if (to !== from) {
         const [p] = Doc.pages.splice(from, 1);
         Doc.pages.splice(to, 0, p);
@@ -429,14 +437,15 @@
     const fbtn = (cls, ic, label, fn) => h("button", { class: "pgsave " + cls, type: "button", title: label, "aria-label": label, onclick: (ev) => { ev.stopPropagation(); fn(); } }, icon(ic));
     const fullCrop = fbtn("pgcrop", "crop", t("toolCorners"), corners);
     // full screen: from page to page (as in the text sheet), beside the number
-    const prevBtn = fbtn("pgprev", "back", t("textPrev"), () => { if (Doc.cur > 0) goPage(-1); }), nextBtn = fbtn("pgnext", "forward", t("textNext"), () => { if (Doc.cur < Doc.pages.length - 1) goPage(1); });
+    const prevBtn = fbtn("pgprev", "back", t("textPrev"), () => goPage(-1)), nextBtn = fbtn("pgnext", "forward", t("textNext"), () => goPage(1));
     // many pages: also to the first and the last one
-    const toEnd = (i) => { if (Doc.cur === i || spin) return; zoomTo(1); Doc.cur = i; paint(); };
-    const firstBtn = fbtn("pgfirst", "first", t("pageFirst"), () => toEnd(0)), lastBtn = fbtn("pglast", "last", t("pageLast"), () => toEnd(Doc.pages.length - 1));
+    const toEnd = (i) => { if (i < 0 || Doc.cur === i || spin) return; zoomTo(1); Doc.cur = i; paint(); };
+    const firstBtn = fbtn("pgfirst", "first", t("pageFirst"), () => toEnd(firstPage())), lastBtn = fbtn("pglast", "last", t("pageLast"), () => toEnd(lastPage()));
     // about the document and this page: a small i at the right of the page number
     const facts = () => { const p = cur(); if (p) App.pdfFacts(p).catch(() => toast(t("pdfUnreadable"), "err", 6000)); };
     const infoBtn = h("button", { class: "infotext about", type: "button", title: t("pdfFacts"), "aria-label": t("pdfFacts"), "aria-haspopup": "dialog", onclick: (ev) => { ev.stopPropagation(); facts(); } }, icon("i"));
-    const mid = h("div", { class: "pgmid" }, big, counter, infoBtn, zoomBtn, cardBtn,
+    const marks = h("div", { class: "pgmarks", "aria-hidden": "true" }); // what was found, on the page
+    const mid = h("div", { class: "pgmid" }, big, marks, counter, infoBtn, zoomBtn, cardBtn,
       fbtn("pgdel", "trash", t("toolDelete"), delPage), fullCrop, fbtn("pgleft", "rotateLeft", t("rotateLeft"), () => turn(-1)), fbtn("pgright", "rotateRight", t("rotateRight"), () => turn(1)),
       textBtn, picBtn, fullBtn, firstBtn, prevBtn, nextBtn, lastBtn);
     // a page still being drawn: an empty sheet in its shape
@@ -468,6 +477,7 @@
     function placeInfo(edge) { infoBtn.style.right = "auto"; infoBtn.style.left = Math.max((mid.clientWidth + counter.offsetWidth) / 2 + 2, edge - 26) + "px"; }
     // the magnifier sits in the page's lower right corner
     const placeZoom = () => {
+      placeMarks();
       if (!blank.hidden) { const p = cur(); if (p) stage(p); return; }
       if (!big.offsetWidth) return;
       zoomBtn.style.left = big.offsetLeft + big.offsetWidth - 50 + "px";
@@ -476,6 +486,17 @@
     };
     big.addEventListener("load", () => { const p = cur(); if (p && p.view) blank.hidden = true; placeZoom(); });
     new ResizeObserver(placeZoom).observe(mid);
+    new ResizeObserver(placeZoom).observe(big);
+    let wide = 0; // another width (the phone turned): the line below may need less, or have room for more
+    new ResizeObserver(() => { const w = strip.clientWidth; if (w && w !== wide) { const was = wide; wide = w; if (was && pagesView.paint) ocrPaint(); } }).observe(strip);
+    // the marks lie on the picture of the page, once that is the one shown
+    function placeMarks() {
+      const p = cur(), src = big.getAttribute("src"), all = p && seek.q && seek.hits.get(p);
+      if (!all || spin || !blank.hidden || !src || !big.complete || (src !== p.view && src !== p.full)) { marks.replaceChildren(); return; }
+      Object.assign(marks.style, { left: big.offsetLeft + "px", top: big.offsetTop + "px", width: big.offsetWidth + "px", height: big.offsetHeight + "px" });
+      const pc = (v) => (v * 100).toFixed(3) + "%";
+      marks.replaceChildren(...all.flat().map((b) => h("i", { style: { left: pc(b.x), top: pc(b.y), width: pc(b.w), height: pc(b.h) } })));
+    }
     let full = false;
     function unfull() { if (!full) return; full = false; middle.want = true; zoomTo(1); view.classList.remove("focus"); view.classList.remove("dark"); layerClose(unfull); paint(); zoomBtn.focus({ preventScroll: true }); }
     function toFull() {
@@ -499,6 +520,7 @@
       big.style.transition = smooth ? "transform .2s ease-out" : "none";
       const rot = z.r ? " rotate(" + z.r + "deg)" : "";
       big.style.transform = zoomed() ? "translate(" + z.x + "px," + z.y + "px) scale(" + z.s + ")" + rot : rot.trim();
+      marks.style.transition = big.style.transition; marks.style.transform = big.style.transform;
       mid.classList.toggle("zoomed", zoomed());
     }
     const unzoom = () => { if (zoomed()) zoomTo(1, 0, 0, true); };
@@ -558,7 +580,7 @@
       if (pan && ev.pointerId === pan.id) { mid.classList.add("held"); zoomTo(z.s, ev.clientX - pan.x, ev.clientY - pan.y); return; }
       if (!sw || ev.pointerId !== sw.id) return;
       sw.dx = ev.clientX - sw.x;
-      const n = Doc.pages.length, atEnd = (Doc.cur === 0 && sw.dx > 0) || (Doc.cur === n - 1 && sw.dx < 0);
+      const atEnd = near(sw.dx < 0 ? 1 : -1) < 0;
       if (Math.abs(sw.dx) > 6) { mid.classList.add("held"); calmDown.me = null; mid.classList.add("swiping"); }
       sw.at = atEnd ? sw.dx / 4 : sw.dx;
       slide(sw.at);
@@ -613,10 +635,10 @@
     // From page to page: the next one comes in from outside while the finger
     // (or the mouse) pulls; at rest there is only the one page, no edges of others
     let fly = null; // the change under way: called, it is at its end
-    const slide = (dx) => { for (const e of [big, blank]) { e.style.transition = "none"; e.style.transform = dx ? "translateX(" + dx + "px)" : ""; } };
+    const slide = (dx) => { for (const e of [big, blank, marks]) { e.style.transition = "none"; e.style.transform = dx ? "translateX(" + dx + "px)" : ""; } };
     const px = (x) => "translateX(" + x + "px)";
     function sideAt(go, dx) {
-      const p = Doc.pages[Doc.cur + go];
+      const p = Doc.pages[near(go)];
       side.hidden = !p;
       if (!p) return;
       if (side.page !== p.id) {
@@ -646,8 +668,8 @@
     }
     function goPage(go, dx = 0) {
       if (fly) fly();
-      const to = Doc.cur + go, w = mid.clientWidth;
-      if (!go || to < 0 || to >= Doc.pages.length) return false;
+      const to = go ? near(go) : -1, w = mid.clientWidth;
+      if (to < 0) return false;
       zoomTo(1);
       calmDown.me = null;
       sideAt(go, dx);
@@ -666,7 +688,7 @@
     // move the current page one place (Ctrl + arrow)
     function movePage(go) {
       const to = Doc.cur + go;
-      if (to < 0 || to >= Doc.pages.length) return;
+      if (seek.q || to < 0 || to >= Doc.pages.length) return;
       const [p] = Doc.pages.splice(Doc.cur, 1);
       Doc.pages.splice(to, 0, p);
       Doc.cur = to;
@@ -677,13 +699,15 @@
     // switched in the settings)
     const info = h("p", { class: "pdfinfo muted" });
     function ocrPaint() {
+      if (seek.q && lookUp()) return paint(); // more text was read: other pages are there now
       const some = !!allText(), gone = S.ocr && Doc.pages.some((p) => p.noText); // deleted text can be read again there
       textBtn.hidden = !some && !gone;
       const every = Doc.pages.map((p) => p.out).filter(Boolean), outs = every.filter((o) => o.kind !== "pdf"), pend = outs.filter((o) => !o.ocr && !o.ocrFailed); // being read or still to read
       const dpis = outs.map((o) => o.dpi), lo = Math.min(...dpis), hi = Math.max(...dpis);
       // first an estimate (≈), then the size of the PDF made in the background
       const made = App.pdfReady();
-      const size = t("pdfInfo", { n: Doc.pages.length, size: App.size(made ? made.size : App.pdfGuess()) });
+      // (a search: how many of the pages have it; the size stays that of the whole PDF)
+      const size = t(seek.q && Doc.pages.length > 1 ? "pdfInfoFound" : "pdfInfo", { k: seek.hits.size, n: Doc.pages.length, size: App.size(made ? made.size : App.pdfGuess()) });
       const parts = [made ? size : size.replace(/ · /, " ≈ ")];
       App.pdfSoon();
       // the resolution and the text lead to their place in the settings
@@ -691,9 +715,17 @@
       if (!outs.length) { if (some) parts.push(t("pdfSearchable")); } // only pages of PDFs
       else {
       parts.push(link(outs.length ? (lo === hi ? lo : lo + "–" + hi) + " dpi" : S.dpi + " dpi", "dpi"));
-      parts.push(!S.ocr ? link(t("ocrOff"), "ocr") : pend.length ? t("ocrBusy", { n: pend.length }) : outs.some((o) => o.ocrFailed) ? t("ocrSomeFailed") : gone && !some ? t("ocrOff") : link(t("pdfSearchable"), "ocr"));
+      // some pages with text (of a PDF, say) beside scans without: partly searchable
+      parts.push(!S.ocr ? link(t(some ? "pdfPartly" : "ocrOff"), "ocr") : pend.length ? t("ocrBusy", { n: pend.length }) : outs.some((o) => o.ocrFailed) ? t("ocrSomeFailed") : gone ? (some ? link(t("pdfPartly"), "ocr") : t("ocrOff")) : link(t("pdfSearchable"), "ocr"));
       }
-      info.replaceChildren(h("span", {}, parts.flatMap((x, i) => (i ? [" · ", x] : [x]))), ...(some || gone ? [infoText] : []));
+      const line = () => info.replaceChildren(h("span", {}, parts.flatMap((x, i) => (i ? [" · ", x] : [x]))), ...(some || gone ? [infoText] : []));
+      const long = () => info.firstChild.offsetHeight > 26;
+      // always one line: in a search, or where it is too narrow, without dpi; then without the size
+      if (seek.q && parts.length > 2) parts.splice(1, 1);
+      line();
+      if (long() && parts.length > 2) { parts.splice(1, 1); line(); }
+      if (long()) { parts[0] = parts[0].replace(/ [·≈] .*/, ""); line(); }
+      findBtn.classList.toggle("off", !some); // grey, in its place; a tap says why, or leads to the setting
       info.classList.toggle("busytext", !!(S.ocr && pend.length));
     }
     // sharing is the main way; saving the second
@@ -720,14 +752,85 @@
       if (await p) { const v = okName(); if (v !== Doc.name) { const std = App.stdName(); Doc.name = v; Doc.auto = v === std.name ? std.auto : null; } saveDoc(); paint(); }
     }
     const setBtn = ibtn("settings", t("settings"), () => App.settings());
+    // ------------------------------------------------------ the search
+    // a magnifier in the title bar; the field takes the place of that bar
+    const findBtn = ibtn("search", t("find"), () => {
+      if (allText()) return openFind();
+      if (!S.ocr && Doc.pages.some((p) => !p.pdf)) return App.settings("ocr"); // text recognition is off
+      if (Doc.pages.some(unread)) return toast(t("textReading"));
+      if (Doc.pages.some((p) => p.noText)) return showText(); // deleted: read again there
+      toast(t("textNone"));
+    }, "findbtn");
+    const findIn = h("input", { class: "input", type: "text", inputmode: "search", enterkeyhint: "search", placeholder: t("findHint"), "aria-label": t("find"), autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    const findSays = h("span", { class: "findsays muted", role: "status" });
+    const findBar = h("div", { class: "topbar findbar", role: "search", hidden: true }, h("div", { class: "findbox" }, findIn, findSays), ibtn("close", t("findClose"), () => shutFind()));
+    // looks through the pages again; true: other pages than before have it
+    function lookUp() {
+      const was = Doc.pages.filter((p) => seek.hits.has(p));
+      seek.hits = new Map(); seek.n = 0;
+      if (seek.q) for (const p of Doc.pages) { const f = find(p, seek.q); if (f.length) { seek.hits.set(p, f); seek.n += f.length; } }
+      const wait = Doc.pages.some(unread), says = !seek.q ? "" : seek.n ? t("findCount", { n: seek.n }) + (wait ? " …" : "") : t(wait ? "findReading" : "findNone");
+      if (findSays.textContent !== says) findSays.textContent = says;
+      const now = Doc.pages.filter((p) => seek.hits.has(p));
+      return now.length !== was.length || now.some((p, i) => p !== was[i]);
+    }
+    // a page without it is not the one shown: the next that has it, else the first
+    function toFound() { if (!seek.hits.size || isThere(Doc.cur)) return; const to = near(1); zoomTo(1); Doc.cur = to < 0 ? firstPage() : to; }
+    function seekNow() {
+      const q = wanted(findIn.value);
+      if (q === seek.q) return;
+      if (fly) fly();
+      seek.q = q;
+      lookUp(); toFound();
+      middle.want = true;
+      paint();
+    }
+    findIn.addEventListener("input", (ev) => { if (!ev.isComposing) seekNow(); });
+    findIn.addEventListener("compositionend", seekNow);
+    findIn.addEventListener("keydown", (ev) => {
+      if (ev.isComposing) return;
+      const run = (fn) => { ev.preventDefault(); ev.stopPropagation(); fn(); };
+      if (ev.key === "Escape") return run(() => shutFind());
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") return run(() => findIn.select());
+      if (ev.key !== "Enter") return;
+      // a phone: the keyboard goes, the pages found are in sight; a computer: on to the next one, round and round
+      run(() => { if (App.PHONE) findIn.blur(); else if (seek.hits.size > 1 && !goPage(ev.shiftKey ? -1 : 1)) toEnd(ev.shiftKey ? lastPage() : firstPage()); });
+    });
+    function openFind() {
+      if (full) unfull();
+      if (!seek.on) {
+        seek.on = true;
+        topBar.hidden = true; findBar.hidden = false;
+        view.classList.add("finding");
+        layerOpen(shutFind);
+      }
+      findIn.focus({ preventScroll: true }); findIn.select();
+    }
+    // all pages are there again; the one shown stays
+    function shutFind() {
+      if (!seek.on) return;
+      seek.on = false; seek.q = ""; findIn.value = "";
+      lookUp();
+      topBar.hidden = false; findBar.hidden = true;
+      view.classList.remove("finding");
+      layerClose(shutFind);
+      if (!pagesView.paint || !Doc.pages.length) return;
+      middle.want = true;
+      paint();
+      findBtn.focus({ preventScroll: true });
+    }
+    shutFind.keys = (ev) => close.keys(ev);
     const discard = () => App.discardDoc();
     function paint() {
-      const n = Doc.pages.length, p = cur();
+      const n = Doc.pages.length;
       if (!n) return close();
+      // (a page whose text is being read anew, say after a crop, stays)
+      if (seek.q) { lookUp(); if (!unread(cur())) toFound(); }
+      const p = cur();
       titleBtn.firstChild.textContent = docName() + ".pdf";
       saveFace();
       const no = t("pageNo", { i: Doc.cur + 1, c: n });
-      for (const [b, end, from] of [[prevBtn, 0, 2], [nextBtn, n - 1, 2], [firstBtn, 0, 5], [lastBtn, n - 1, 5]]) { b.hidden = n < from; b.setAttribute("aria-disabled", String(Doc.cur === end)); }
+      for (const [b, go, from] of [[prevBtn, -1, 2], [nextBtn, 1, 2], [firstBtn, -1, 5], [lastBtn, 1, 5]]) { b.hidden = n < from; b.setAttribute("aria-disabled", String(near(go) < 0)); }
       mid.classList.toggle("many", n >= 5);
       mid.classList.toggle("pulls", n > 1); // the mouse shows a hand: the page can be pulled aside
       if (counter.textContent !== no) counter.textContent = no;
@@ -737,7 +840,7 @@
       cutBtn.disabled = n < 2;
       // pages of a PDF are drawn when looked at: this one, then its neighbours
       if (isPdf && !p.view) App.pdfLook(p, "view").then((made) => { if (made && pagesView.paint && cur() === p) paint(); });
-      else for (const x of [Doc.pages[Doc.cur + 1], Doc.pages[Doc.cur - 1]]) if (x && x.pdf && !x.view) App.pdfLook(x, "view");
+      else for (const x of [Doc.pages[near(1)], Doc.pages[near(-1)]]) if (x && x.pdf && !x.view) App.pdfLook(x, "view");
       App.pdfTidy(Doc.cur);
       big.classList.toggle("wait", !p.view);
       // full screen: the page at its true resolution (once made)
@@ -752,8 +855,10 @@
       seen.disconnect();
       const had = strip.contains(document.activeElement) ? [...strip.children].indexOf(document.activeElement) : -1;
       const left = strip.scrollLeft, before = wereAt();
-      strip.replaceChildren(...Doc.pages.map((x, i) => h("button", { type: "button", class: "thumb" + (x.thumb ? "" : " load") + (i === Doc.cur ? " on" : "") + (x.wide ? " wide" : ""), "aria-label": t("pageOf", { i: i + 1, c: n }) + (x.pdf ? ", PDF" : ""), "aria-current": i === Doc.cur ? "true" : null,
+      strip.replaceChildren(...Doc.pages.map((x, i) => h("button", { type: "button", class: "thumb" + (x.thumb ? "" : " load") + (i === Doc.cur ? " on" : "") + (x.wide ? " wide" : ""), "aria-label": t("pageOf", { i: i + 1, c: n }) + (x.pdf ? ", PDF" : ""), "aria-current": i === Doc.cur ? "true" : null, hidden: !isThere(i),
         onclick: () => { if (sorter.moved) return; zoomTo(1, 0, 0, Doc.cur === i); Doc.cur = i; paint(); } }, h("img", { src: x.thumb || null, alt: "", draggable: "false", onload: (ev) => { const im = ev.target; x.wide = im.naturalWidth > im.naturalHeight; im.parentNode.classList.toggle("wide", x.wide); } }), h("span", { text: String(i + 1) }), x.pdf ? h("i", { text: "PDF" }) : null)), more);
+      strip.classList.toggle("found", !!seek.q);
+      more.hidden = !!seek.q;
       Doc.pages.forEach((x, i) => { if (x.pdf && !x.thumb) seen.observe(strip.children[i]); });
       if (had >= 0) { const el = had < n ? strip.children[Doc.cur] : more; if (el) el.focus({ preventScroll: true }); } // the keyboard stays where it was
       // the strip can be pushed freely; another page, or work on this one,
@@ -766,8 +871,9 @@
         middle.id = p.id;
       }
       sortHint.hidden = Store.get("sorted", false);
-      sortHint.style.visibility = n < 2 ? "hidden" : ""; // keeps its line: nothing moves when a page comes or goes
+      sortHint.style.visibility = n < 2 || seek.q ? "hidden" : ""; // keeps its line: nothing moves when a page comes or goes
       ocrPaint();
+      placeMarks();
       stage(p); // last: only now everything around it has its size
     }
     const middle = { id: null, want: false, run: 0 }; // run: the glide under way (a repaint does not end it, a finger does)
@@ -834,6 +940,7 @@
     function close(stay) {
       if (!pagesView.paint) return;
       seen.disconnect();
+      if (seek.on) { seek.on = false; layerClose(shutFind); }
       if (stay !== true && Doc.pages.length && App.untouched()) clearDoc();
       pagesView.paint = pagesView.close = pagesView.ocrPaint = pagesView.stage = null;
       Ocr.paint = null;
@@ -843,20 +950,21 @@
       App.paintHome();
     }
     // the keyboard: ← → pages, Ctrl + ← → move the page, Home / End,
-    // R / Shift+R turn, Del delete, F full screen, I about the PDF, Ctrl+S save, Ctrl+P print
+    // R / Shift+R turn, Del delete, F full screen, I about the PDF, Ctrl+F search, Ctrl+S save, Ctrl+P print
     close.keys = (ev) => {
       const ctl = ev.ctrlKey || ev.metaKey, k = ev.key;
       const run = (fn) => { ev.preventDefault(); fn(); };
       if (ctl && (k === "s" || k === "S")) return run(() => App.savePdf());
       if (ctl && (k === "p" || k === "P")) return run(App.printDoc);
+      if (ctl && (k === "f" || k === "F") && (seek.on || allText())) return run(openFind);
       if (full && ctl && (k === "c" || k === "C")) return run(copyText);
       if (ev.altKey) return;
       if (k === "ArrowRight" || k === "ArrowLeft") { const d = k === "ArrowRight" ? 1 : -1; return run(() => (ctl ? movePage(d) : goPage(d))); }
       if (ctl) return;
       if (k === "PageDown") return run(() => goPage(1));
       if (k === "PageUp") return run(() => goPage(-1));
-      if (k === "Home") return run(() => { Doc.cur = 0; paint(); });
-      if (k === "End") return run(() => { Doc.cur = Doc.pages.length - 1; paint(); });
+      if (k === "Home") return run(() => toEnd(firstPage()));
+      if (k === "End") return run(() => toEnd(lastPage()));
       if (k === "r" || k === "R") return run(() => turn(ev.shiftKey ? -1 : 1));
       if (k === "Delete") return run(delPage);
       if (k === "i" || k === "I") return run(facts);
@@ -867,8 +975,9 @@
       if (k === "-") return run(() => zoomAt(1 / 1.5, ...centerOf()));
       if (k === "0") return run(unzoom);
     };
+    const topBar = h("div", { class: "topbar" }, ibtn("back", t("back"), () => close()), titleBtn, findBtn, ibtn("trash", t("discardTitle"), discard), setBtn);
     const view = h("div", { class: "screen pages", role: "dialog", "aria-modal": "true", "aria-label": t("pagesTitle") },
-      h("div", { class: "topbar" }, ibtn("back", t("back"), () => close()), titleBtn, ibtn("trash", t("discardTitle"), discard), setBtn),
+      topBar, findBar,
       mid,
       h("div", { class: "pgtools" }, tools, look),
       h("div", { class: "stripwrap" }, strip, sortHint),
@@ -894,7 +1003,7 @@
     const link = (ic, k) => h("span", { class: "linkbtn small" }, icon(ic), h("span", { text: t(k) }));
     const up = Upload.active(), btn = (kind, ic, k) => h("span", { class: "btn big " + kind }, icon(ic), h("span", { text: t(k) }));
     const view = h("div", { class: "screen pages bare" }, h("p", { class: "sr", role: "status", text: t("pdfOpening") }),
-      h("div", { class: "topbar" }, h("span", { class: "ibtn" }), h("span", { class: "titlebtn" }, h("span", { text: name })), h("span", { class: "ibtn" }), h("span", { class: "ibtn" })),
+      h("div", { class: "topbar" }, h("span", { class: "ibtn" }), h("span", { class: "titlebtn" }, h("span", { text: name })), h("span", { class: "ibtn" }), h("span", { class: "ibtn" }), h("span", { class: "ibtn" })),
       h("div", { class: "pgmid" }, h("div", { class: "pgblank fit load" }, h("span", { class: "pgzoom" }, icon("zoomIn"))), h("span", { class: "infotext about" }, icon("i"))),
       h("div", { class: "pgtools" }, h("div", { class: "tools" }, tool("crop", "toolCorners"), tool("rotateLeft", "toolLeft"), tool("rotateRight", "toolRight"), tool("cut", "pdfCut"), tool("trash", "toolDelete")),
         h("div", { class: "seg" }, LOOKS.map(([, k]) => h("button", { type: "button", disabled: true, tabindex: "-1", text: t(k) })))),

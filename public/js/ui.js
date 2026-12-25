@@ -285,7 +285,7 @@
     const thumbs = thumbsOf(), from = thumbs.indexOf(th);
     hold = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, cx: ev.clientX, from, to: from, th, on: false, mouse: ev.pointerType === "mouse" };
     hold.lift = () => {
-      if (!hold || hold.on) return;
+      if (!hold || hold.on || strip.classList.contains("found")) return; // only some of the pages are there: no sorting
       clearTimeout(hold.t);
       hold.on = true;
       const sl = strip.scrollLeft;

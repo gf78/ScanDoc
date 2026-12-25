@@ -98,7 +98,7 @@ benutzt, kann damit hochladen.
   fotografierte Seiten auf, auch bei ausgeschalteter Texterkennung.
 - Tastatur am Computer: ← → Seiten, Strg + ← → Seite verschieben,
   R / Umschalt+R drehen, Entf löschen, F Vollbild, + − 0 Zoom,
-  I Eigenschaften, Strg+S speichern, Strg+P drucken, Enter Seite
+  I Eigenschaften, Strg+F suchen, Strg+S speichern, Strg+P drucken, Enter Seite
   übernehmen, Leertaste Foto aufnehmen, Esc zurück.
 - Aussehen pro Seite: Farbe, Grau, Schwarz-Weiß (1 Bit, CCITT G4 wie Büroscanner: kleine Dateien),
   Foto.
@@ -130,6 +130,9 @@ benutzt, kann damit hochladen.
   Teil; geblättert wird mit Wischen, Pfeilen oder ← →. Der Text
   gescannter Seiten, einer oder aller, lässt sich auch löschen: Das PDF enthält
   dann nur noch die Bilder.
+- Textsuche beim Tippen (die Lupe in der Titelzeile, Strg+F): Im Streifen
+  bleiben nur die Seiten mit Treffern, und die Stellen sind auf der Seite
+  markiert. Für Scans und PDFs; Groß-/Kleinschreibung und Akzente sind egal.
 - Ausweis oder Bankkarte: Zwei Seiten in dieser Form lassen sich in echter
   Größe auf ein Blatt setzen, Vorder- über Rückseite, und wieder trennen.
 - PDFs öffnen: eines oder mehrere, allein oder hinter dem offenen Scan.
@@ -269,6 +272,7 @@ erhalten.
 | `public/js/device.js` | Bildschirm bleibt an, dauerhafter Speicher, Zahl am App-Symbol |
 | `public/js/app.js` | Export, Vorschau, Einstellungen, Startbildschirm, Updates |
 | `public/js/scan.js`, `scan-worker.js` | Seitenerkennung, Entzerren, Filter, PDF-Erzeugung; der Worker, der die Seiten erzeugt |
+| `public/js/find.js` | wo Wörter auf einer Seite stehen, für die Suche |
 | `public/js/ocr.js` | Texterkennung und Drehprüfung (Tesseract-Worker) |
 | `public/js/store.js` | das offene Dokument in IndexedDB, Einstellungen |
 | `public/js/upload.js` | optionales Hochladen: WebDAV, HTTP, sein Einstellungs-Sheet |

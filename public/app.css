@@ -358,6 +358,17 @@ body.dropping .screen.home, body.dropping .screen.pages { outline: 3px dashed va
 .screen.pages.focus .infotext.about { display: none; }
 .infotext.about .ico { border-radius: 50%; }
 .infotext svg { width: 12px; height: 12px; stroke-width: 2; }
+.findbtn.off { opacity: .35; }
+/* the search: its field in place of the title, the finds marked on the page */
+.findbar { width: 100%; max-width: 640px; justify-self: center; padding-left: 16px; }
+.findbox { flex: 1; min-width: 0; display: flex; align-items: center; position: relative; }
+.findbox .input { width: 100%; height: 44px; padding-right: 112px; background: var(--surface); user-select: text; -webkit-user-select: text; }
+.findsays { position: absolute; right: 14px; font-size: 13px; pointer-events: none; }
+.pgmarks { position: absolute; pointer-events: none; }
+.pgmarks i { position: absolute; border-radius: 2px; background: rgba(255, 200, 0, .42); box-shadow: 0 0 0 1px rgba(190, 120, 0, .7); }
+.pgmid.swiping .pgmarks { visibility: hidden; }
+/* little height (the phone's keyboard is open): the page and the pages found */
+@media (max-height: 640px) { .pages.finding > :is(.pgtools, .bottom) { display: none; } }
 .pagetext { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .pagetext { min-height: 38vh; cursor: text; } /* the buttons stay where they are from page to page */
 .pagetext.new { animation: screenin .2s ease-out; }

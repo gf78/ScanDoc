@@ -31,7 +31,7 @@
 <meta name="twitter:image" content="https://scandoc.gf78.net/og.png">
 <meta name="twitter:image:alt" content="ScanDoc on a phone: a scanned letter, ready as PDF">
 <meta name="application-name" content="ScanDoc">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ScanDoc","url":"https://scandoc.gf78.net/","description":"Scan documents with your phone camera and save them as searchable PDF (OCR), entirely in the browser: offline, no account, no tracking.","applicationCategory":"BusinessApplication","operatingSystem":"Android, iOS, Windows, macOS, Linux (web browser)","browserRequirements":"Requires a current web browser with JavaScript","inLanguage":["en","de"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Edge detection and perspective correction","Searchable PDF with OCR (German, English)","Edit PDFs: merge, split, reorder, rotate, print","Works offline as an installable PWA","No account, no tracking; nothing leaves the device unless you set up an upload to your own server"],"screenshot":"https://scandoc.gf78.net/screenshots/pages.png","image":"https://scandoc.gf78.net/icons/icon-512.png","codeRepository":"https://github.com/gf78/ScanDoc"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ScanDoc","url":"https://scandoc.gf78.net/","description":"Scan documents with your phone camera and save them as searchable PDF (OCR), entirely in the browser: offline, no account, no tracking.","applicationCategory":"BusinessApplication","operatingSystem":"Android, iOS, Windows, macOS, Linux (web browser)","browserRequirements":"Requires a current web browser with JavaScript","inLanguage":["en","de"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Edge detection and perspective correction","Searchable PDF with OCR (German, English)","Text search in scans and PDFs","Edit PDFs: merge, split, reorder, rotate, print","Works offline as an installable PWA","No account, no tracking; nothing leaves the device unless you set up an upload to your own server"],"screenshot":"https://scandoc.gf78.net/screenshots/pages.png","image":"https://scandoc.gf78.net/icons/icon-512.png","codeRepository":"https://github.com/gf78/ScanDoc"}</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -42,8 +42,8 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="js/lang.js" integrity="sha384-rEdApZ37xBZS0NmrrRX5JrJvuhRggYbp0XKSyUiG6nZt2iB0FJzi/WNhKkXA5O0k" crossorigin="anonymous"></script>
-<link rel="stylesheet" href="app.css" integrity="sha384-SDHrMk18yONYvdU7saK+UO+6UUio9jJWZCGNqQH+QsKoOMpKclgx+k4hY7hMkff7" crossorigin="anonymous">
-<script src="js/i18n.js" integrity="sha384-r6EKNjeAvWSX+iZ0s241FmR47pLFticUL8hjFN/h/vmOb7pujHkWUirrII7kIcrX" crossorigin="anonymous" defer></script>
+<link rel="stylesheet" href="app.css" integrity="sha384-qg7CbGlBSFyjVDhVILQPwdFjSUxNkHN4hQqkoKaoEffi5AW3+yXtEd7aEBVaRu+c" crossorigin="anonymous">
+<script src="js/i18n.js" integrity="sha384-kIrxcZaye40WLx5UueRw2HO0WsrXxQwcPAE72iR1w+FR1KIPo+BIt9io+HdBgN5O" crossorigin="anonymous" defer></script>
 <script src="js/icons.js" integrity="sha384-Er/1L+ZpZsfDgoJ1C/WX+ZHAbcBwB/13JtIzrqpC51L6A0lOi2JI5Ic+WaZc5hXM" crossorigin="anonymous" defer></script>
 <script src="js/scan.js" integrity="sha384-s0q9KLJk9G6nkK9/azFYTEXfK9RvmRkfl2nqdU3SA+0OMhbAl7KMDA3tTHmQv4FX" crossorigin="anonymous" defer></script>
 <script src="vendor/tesseract/tesseract.min.js" integrity="sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM" crossorigin="anonymous" defer></script>
@@ -52,14 +52,15 @@
 <script src="js/zip.js" integrity="sha384-I4j5CAHyWZPri4/xF1rEgHAcnQWDBHMenbHpbKSKlrNAZ17lYukN+rSHOnL3Xc3G" crossorigin="anonymous" defer></script>
 <script src="js/upload.js" integrity="sha384-ZFXSCoJqGEp/QI8fYTZAlBQ4yWGgTM4lQ3Kv9ZIYzCVFWN6BbobpekNN114Gw2C8" crossorigin="anonymous" defer></script>
 <script src="vendor/qrcode/qrcode.js" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" crossorigin="anonymous" defer></script>
-<script src="js/ui.js" integrity="sha384-vQbu49ilu24SoNZ2kjp9WJNgP9W/BKfZSDu9JUTYS1FOVwLq4z10wKTOdBrwdoKz" crossorigin="anonymous" defer></script>
+<script src="js/ui.js" integrity="sha384-CDj7cQm5f8ifLn1sYkoQEFSx+7f2jt2+ReN6QbF469lvKQE09rWOXbMPp355sWz+" crossorigin="anonymous" defer></script>
 <script src="js/device.js" integrity="sha384-h1XyDhRDmNDdT/h4ZA3GJGj76zq7HZNUVW8WrXofNO4SvYNOOIOoJmNRAKj7z5kA" crossorigin="anonymous" defer></script>
 <script src="js/doc.js" integrity="sha384-AvAqzE0G57eyT5u1aSmOjoQDk+BhZGedAiCsKweTC5UGqvxX6SJbFw67MBDaNv0B" crossorigin="anonymous" defer></script>
 <script src="js/editor.js" integrity="sha384-MA7nqs8QIg78RhlQeRiu09qiIsF01WvLkczlRP8DOaulCnoaW5Fb9Eu06gMe5fbe" crossorigin="anonymous" defer></script>
 <script src="js/camera.js" integrity="sha384-e9Gp5MqBrsGB+UFJ+PV0M9jruyoehMNy1vOfHNmPNr3H4a8WU8vJM32p6HmABgPw" crossorigin="anonymous" defer></script>
-<script src="js/pages.js" integrity="sha384-rV25RgjDqQSgLSaUl2N+q+BWaldf7oSjoKF7n1Zp0xjVPzE8nlo9/C7nDifsy49j" crossorigin="anonymous" defer></script>
-<script src="js/pdfedit.js" integrity="sha384-ySvvOtADUuSyCvnuYuCWyi9p2ZrC9Vh8Do8U/UKcxZyCY0v5fYEjLK+Q2P5DP+4o" crossorigin="anonymous" defer></script>
-<script src="js/app.js" integrity="sha384-T5enyUOAtQInfSzOTVdUgq4azMy3houU7zpQTDBQuBRzLs/kSdD+T6eJjzVilmMb" crossorigin="anonymous" defer></script>
+<script src="js/find.js" integrity="sha384-9VieppDDOv05bjvKKVagQVCbvqKTdx4+XMywEJNpjsiqIc/kwiSsdWjT39KDQCzk" crossorigin="anonymous" defer></script>
+<script src="js/pages.js" integrity="sha384-310yYpPHjzJXXmqvTfpXMq8qEwnGgvW6BsjwLZ3jWei24mYEMcPRNkekp0CU5KTm" crossorigin="anonymous" defer></script>
+<script src="js/pdfedit.js" integrity="sha384-Di7wDBjdY9R6iaipt3TEsYJUdGaOcpPMGb9JwDKc+iacKPfDE3zUeLFdqhWXVWqj" crossorigin="anonymous" defer></script>
+<script src="js/app.js" integrity="sha384-6cp/Ry5qvJ9pVziOyovbyt5G9VfntssaE2rmLmmzFKbex/vlnNbNwokE0q7D3KFH" crossorigin="anonymous" defer></script>
 </head>
 <body>
 <div id="app"><div class="boot" aria-busy="true"></div></div>
